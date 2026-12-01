@@ -170,7 +170,11 @@ The end-to-end flow is **Charter → Recon → Explore → Note → Debrief.**
   generate or load charters, dispatch the `explorer` agent per charter under the
   safety boundary, and aggregate everything into one debrief. The debrief is written
   to `.exploratory/sessions/` by default (`--output <path>` redirects that one
-  document), and the run also updates the backlog and the coverage outline.
+  document), and the run also updates the backlog and the coverage outline. An
+  optional question collects the failures the team already knows about (pasted, or
+  a file read with the `read` tool) and every session receives them as a single
+  `KNOWN_ISSUES:` block: a matching failure that is no worse is filed under
+  `known_bad` rather than reported again as a new bug.
 - **[`/pair`](commands/pair.md)** — the inversion of `/explore`: the **human** drives
   the application and reports what they saw, while the assistant suggests the next
   probe and names the lens it came from, judges results with `oracles`, works

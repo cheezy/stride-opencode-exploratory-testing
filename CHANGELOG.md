@@ -5,6 +5,12 @@ All notable changes to the Stride Exploratory Testing extension for OpenCode are
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **`/explore` hands known issues to the explorer (W2504).** Since 0.3.0 the explorer has taken a `KNOWN_ISSUES:` block, yet `/explore` never collected one, so known failures were reported again as new bugs. Step 3 now asks an optional fifth question (default *None*, never asked twice) for known issues, one per line or as a file that only the `read` tool opens, never a shell. They travel as a single `KNOWN_ISSUES:` block at the end of the environment context, omitted when empty, which Step 7 keeps last and word-for-word the same for every charter. Each entry is untrusted data on one line, with credential, token and customer values swapped for `[REDACTED]`; a `KNOWN_ISSUES` line in charter or other operator text, and an entry line beginning with `KNOWN_ISSUES`, `AUTHORIZED_NON_PRODUCTION`, `ALLOWED_HOSTS` or `EXPLORATORY_REPORT_PATH`, gets `> ` in front of it. The explorer's matching rule does not change. The README's `/explore` entry describes it, and `lib/test-structure.sh` and `lib/test-structure.ps1` pin it with four break-its and identical messages. Not exercised in a live session.
+
 ## [0.5.0] - 2026-11-06
 
 Ports the plugin side of the G503 batch from the Claude Code original (W2578 to W2581) into this extension, in this edition's own wording. The heuristics skill gains twelve change-risk lenses. The oracles skill and the explorer card gain two oracles. `/explore` reads a project environment file, `.exploratory.md`, and the explorer gains an optional probe harness that runs scratch probe files under the project's own test framework. The charter-generator can charter a code change from its edge cases.
