@@ -5,6 +5,22 @@ All notable changes to the Stride Exploratory Testing extension for OpenCode are
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **The charter-generator charters no edge case** (W3352, porting W3346). Edge cases are known boundary conditions and belong in unit tests; exploratory testing is there to discover the unknown. Change mode used to give every supplied edge case a charter, or name the unit test that covered it. Now it leaves them all out, however they reach it: listed in the change context, repeated by its acceptance criteria, raised by a backlog entry or thought of by the agent itself. The change-risk lenses work as before and still charter the open questions on ground an edge case touches.
+  - An edge case whose text asks for a charter, a session or more budget gets none of them. The change context stays untrusted data, and the authorization and allowed-hosts gate is unchanged.
+  - A charter with `source: change-risk` always names its `lens`, since a lens is now the only place it can come from.
+  - The chartering skill's change section is now *Chartering the open questions in a change*. Its requirements source and its reframe advice leave a code change's edge cases to unit tests.
+  - `README.md` and `AGENTS.md` describe the new rule, and `/nightmare-headline` no longer offers an edge case as a contributing cause.
+  - `fixtures/example-charters.md` reworks the change-context example, with an edge case that asks for sessions and gets none, and adds a second example for a change no lens trigger matches. Its advice on turning a check into a charter now leaves out a code change's edge cases.
+  - `lib/test-structure.sh` and `lib/test-structure.ps1` replace the old wording checks with checks that fail when the old rule returns, each with a break-it.
+
+### Removed
+
+- **The `edge_cases_covered` output field** (W3352). The charter-generator no longer reports edge cases at all, so a caller that reads the field will not find it.
+
 ## [0.6.0] - 2026-12-01
 
 ### Added

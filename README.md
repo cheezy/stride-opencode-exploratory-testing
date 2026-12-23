@@ -199,9 +199,11 @@ The end-to-end flow is **Charter → Recon → Explore → Note → Debrief.**
 - **[`charter-generator`](agents/charter-generator.md)** — turns a target (plus
   optional risk context) into a ranked list of charters via an SFDIPOT sweep,
   charter-source mining, and the Nightmare Headline Game. Handed an optional change
-  context, it charters a code change instead: each edge case gets a charter or is
-  named as covered by a unit test the change lists, the change-risk lenses whose
-  triggers match are applied, and every charter carries the surface it needs.
+  context, it looks for the unknowns in a code change instead: it applies the
+  change-risk lenses whose triggers match, gives no charter to an edge case, and
+  marks every charter with the surface it needs. Edge cases are known boundary
+  conditions and belong in unit tests; exploratory testing is there to discover the
+  unknown.
   Read-only; generates only, never executes.
 - **[`explorer`](agents/explorer.md)** — runs a single budgeted session against ONE
   charter: designs probes with `heuristics`, judges results with `oracles`, records an
