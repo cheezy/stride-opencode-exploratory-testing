@@ -419,6 +419,82 @@ the primary sources:
 - **The Heuristic Test Strategy Model (HTSM)** — James Bach — including the SFDIPOT
   coverage lens and the quality-criteria checklist the `oracles` skill uses.
 
+## Testing
+
+The quick suites check the extension's files by themselves:
+
+```bash
+bash lib/test-all.sh
+```
+
+They cannot show that OpenCode finds the extension, or that a session works there. The
+host test does: it installs the extension with `install.sh` and works its commands
+inside a real OpenCode 1 and a real OpenCode 2, with a scripted model and a pretend app.
+
+```bash
+bun test/host/run.ts
+```
+
+It takes about half a minute when it has the two releases already. The tests of its own
+parts run without OpenCode:
+
+```bash
+bun test ./test/host
+```
+
+It needs [Bun](https://bun.sh), `git`, `curl`, `zsh`, and `unzip` and `lsof` on macOS or
+`tar` on Linux. It exits with 0 only when every case passed in both versions.
+
+- **What it runs.** OpenCode lists the seven commands, both agents and the six skills
+  after a project install and after a global one. `/explore` goes from a target to a
+  written debrief: two skills loaded, its questions answered, one `charter-generator`,
+  two `explorer` sessions one after the other that call the pretend app with `curl`, the
+  command's own shell blocks, and the debrief, the backlog and the coverage outline on
+  disk. It does so in bash and in zsh from a project install, and in bash from a global
+  one. In both shells an `explorer` that is given a report path loads a skill, keeps the
+  app's answer in a scratch file, removes it, and writes its report with the command from
+  its own text; the same command must then refuse to write there again. Each of the other
+  six commands must reach the model with its whole text and the arguments as typed. In
+  OpenCode 2, where an agent works in the background, the main conversation must go on
+  when the answer comes.
+- **What it downloads.** The two pinned OpenCode releases, about 180 MB together, from
+  OpenCode's GitHub releases, into a temporary folder. Each is checked against its pinned
+  checksum before it is unpacked. To download them only once, save them as
+  `<folder>/<version>/<file name>` (the run prints the names and addresses) and name the
+  folder:
+
+  ```bash
+  OPENCODE_RELEASES_DIR=~/opencode-releases bun test/host/run.ts
+  ```
+
+- **What it touches.** The scripted model and the pretend app answer on `127.0.0.1`. The
+  home, the settings and the projects are temporary and the server's password is made up,
+  so it reads no OpenCode settings, account or `.stride_auth.md` of yours. The run leaves
+  a running OpenCode alone. OpenCode 2 also reads settings in the folders above a project,
+  so the run stops at its start when there are any above your temporary folder (`TMPDIR`),
+  and names the first it finds. It also stops there when an `HTTP_PROXY` of yours would
+  get its requests to OpenCode; add `127.0.0.1` to `NO_PROXY` then. OpenCode 2 opens its
+  terminals' sockets in `/tmp/opencode-pty-<your user id>`; they are gone at the end, and
+  so is that folder if the run made it. While its servers run, an address anywhere else
+  that something calls through the usual proxy variables is refused and fails the run;
+  while it unpacks and first starts OpenCode, it is only refused. At the end, also after
+  Ctrl-C, it stops the processes that it saw start and removes its folder, which
+  `kill -9` of the run would prevent. It looks four times a second. A process in its
+  folder that has lost its parent and that it did not see start could be yours: it leaves
+  that one running, names it and fails. One that also left the folder it does not find.
+- **What it does not cover.** What a real model finds, or whether it follows the
+  commands' and the agents' text: the script decides what is done and in which order, so
+  the run shows only that OpenCode makes each step possible. Nor full runs of the six
+  other commands, `/explore` with `--charters`, `--probes`, `--output` or a saved
+  `.exploratory.md`, its plan-only path, a probe harness, the explorer's verify mode,
+  `install.ps1`, a global install with another `XDG_CONFIG_HOME`, and OpenCode versions
+  other than the pinned ones. OpenCode 1 asks before the explorer uses its scratch folder,
+  which is outside the project; the run answers yes and does not count that as a fault. It
+  does not look for the machine-wide settings that an administrator can set for OpenCode.
+
+To move to a newer OpenCode, change the version and checksums in `RELEASES` in
+`test/host/setup.ts`.
+
 ## How this relates to `stride-opencode`
 
 [`stride-opencode`](https://github.com/cheezy/stride-opencode) covers the **task

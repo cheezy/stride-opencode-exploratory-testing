@@ -5,6 +5,12 @@ All notable changes to the Stride Exploratory Testing extension for OpenCode are
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **A test that works the commands inside the real OpenCode programs** (W3400). `bun test/host/run.ts` installs the extension with its own installer, starts the pinned OpenCode 1 and OpenCode 2 with a scripted model and a pretend app on `127.0.0.1`, and checks the listings, a whole `/explore` in bash and zsh, the explorer's own steps with its report file, and the text the other six commands send. The *Testing* section of `README.md` says what it needs, downloads and leaves out. It is not part of the quick suites.
+
 ## [0.7.0] - 2026-12-23
 
 ### Changed
