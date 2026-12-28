@@ -4,7 +4,7 @@ Reference for the `bug-advocacy` skill: the severity rubric applied to real bugs
 
 ## Worked example — rating the CSV import session
 
-The three bugs from the extension's example session sheet and example debrief (`fixtures/`), rated against the ladder. (The Moderate row is an added illustration — no bug in that session rated Moderate.)
+The three bugs from the example session sheet and example debrief in the extension's repository (an install does not have those two), rated against the ladder. (The Moderate row is an added illustration — no bug in that session rated Moderate.)
 
 | Bug | Worst demonstrated failure | Ladder clause matched | Modifiers | Level |
 |---|---|---|---|---|

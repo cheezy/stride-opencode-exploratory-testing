@@ -27,6 +27,24 @@ export const LISTED = {
 
 // --- The project ---
 
+/** What the made-up neighbour gives. The names are those of stride-opencode-security-review, so a clash with that plugin shows. */
+export const NEIGHBOUR = { command: "security-review", agent: "security-reviewer", skill: "security-review-essentials" };
+
+/** Installs that neighbour into an OpenCode folder: a command, an agent, a skill, and test files with names that this plugin's older installs used too. */
+export function installNeighbour(folder: string): void {
+  const files = {
+    [`commands/${NEIGHBOUR.command}.md`]: "---\ndescription: A neighbour's command\n---\n\nSay hello.\n",
+    [`agents/${NEIGHBOUR.agent}.md`]: "---\ndescription: A neighbour's agent\nmode: subagent\n---\n\nSay hello.\n",
+    [`skills/${NEIGHBOUR.skill}/SKILL.md`]: `---\nname: ${NEIGHBOUR.skill}\ndescription: A neighbour's skill\n---\n\nSay hello.\n`,
+    "lib/test-all.sh": "#!/bin/sh\necho neighbour\n",
+    "lib/test-structure.sh": "#!/bin/sh\necho neighbour\n",
+  };
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(folder, name)), { recursive: true });
+    writeFileSync(join(folder, name), text);
+  }
+}
+
 export function run(program: string, args: string[], cwd: string, env: Record<string, string>): string {
   const { status, error, stdout, stderr } = spawnSync(program, args, { cwd, env, encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL" });
   if (status !== 0) throw new Error(`${program} ${args.join(" ")} failed: ${error ?? stderr + stdout}`);

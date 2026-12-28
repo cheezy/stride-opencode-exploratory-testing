@@ -22,7 +22,9 @@ import {
   firstDifference,
   type Left,
   limitProblems,
+  installNeighbour,
   LISTED,
+  NEIGHBOUR,
   makeProject,
   mustNot,
   needs,
@@ -632,6 +634,16 @@ test("every command has a case, and only in OpenCode 2 does a person type while 
     expect([...new Set(cases.map(({ command }) => command))].toSorted()).toEqual([...LISTED.command]);
     expect(cases.filter(({ types }) => types).length).toBe(host === "V2" ? 1 : 0);
   }
+});
+
+test("the neighbour gives the things its names say, and no name of this plugin", () => {
+  const folder = join(files, "neighbour");
+  installNeighbour(folder);
+  for (const [kind, file] of [["command", "commands/%.md"], ["agent", "agents/%.md"], ["skill", "skills/%/SKILL.md"]] as const) {
+    expect(readFileSync(join(folder, file.replace("%", NEIGHBOUR[kind])), "utf8")).toStartWith("---\n");
+    expect(LISTED[kind] as readonly string[]).not.toContain(NEIGHBOUR[kind]);
+  }
+  expect(existsSync(join(import.meta.dir, "../..", "lib/test-all.sh")) && existsSync(join(folder, "lib/test-all.sh"))).toBe(true);
 });
 
 test("what an install must give is what this checkout holds", () => {
@@ -1458,10 +1470,14 @@ describe("isolation", () => {
     }
   });
 
-  test("a server's configuration is written where XDG_CONFIG_HOME points", () => {
-    const folders = makeFolders(join(files, "usual"));
+  test.each([
+    ["usual", undefined, ".config"],
+    ["other", "my settings", "my settings"],
+  ])("a server's configuration is written where XDG_CONFIG_HOME points: the %s folder", (root, name, folder) => {
+    const folders = makeFolders(join(files, root), name);
     const config = childEnv(folders, "http://127.0.0.1:9", "/bin/sh").XDG_CONFIG_HOME;
-    expect(config).toBe(join(folders.home, ".config"));
+    expect(config).toBe(join(folders.home, folder));
+    expect(existsSync(join(folders.home, ".config"))).toBe(folder === ".config");
     writeConfig("V1", folders, { share: "disabled" });
     expect(JSON.parse(readFileSync(join(config, "opencode/opencode.json"), "utf8"))).toEqual({ share: "disabled" });
   });

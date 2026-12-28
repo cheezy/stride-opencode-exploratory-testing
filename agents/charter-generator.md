@@ -153,7 +153,7 @@ Target in: **"CSV import"**, with risk context noting a multi-tenant application
 }
 ```
 
-Change mode has two worked examples among the fixtures of the extension's repository, for the people who maintain it; you work without them: *From a change context to charters* and *A change no lens trigger matches*.
+Change mode has two worked examples in `references/change-examples.md`, relative to the base directory of the `chartering` skill: *From a change context to charters* and *A change no lens trigger matches*. Read them when the form of the output is in doubt.
 
 ## Hard rules
 

@@ -94,7 +94,7 @@ the model writes starts nothing: only a user's own prompt turns one into a call.
 
 The agents live at `agents/<name>.md` (OpenCode subagent format: `mode: subagent`, and a
 `permission` block that refuses every tool and folder first and then allows the few that
-the agent needs; `lib/test-agents.sh` checks it).
+the agent needs).
 
 - **charter-generator** — turns a target (plus optional risk context) into a ranked
   list of charters via an SFDIPOT sweep, charter-source mining, and the Nightmare
@@ -117,9 +117,11 @@ the agent needs; `lib/test-agents.sh` checks it).
 
 ## Installation
 
-OpenCode discovers skills, commands, and agents from `.opencode/` (project) or
-`~/.config/opencode/` (global), and reads `AGENTS.md` from the project root. Copy the
-pieces into place (the bundled `install.sh` / `install.ps1` does this):
+OpenCode discovers skills, commands, and agents from `.opencode/` (project) or from its
+global settings folder, and reads `AGENTS.md` from the project root or that folder. The
+global folder is `$XDG_CONFIG_HOME/opencode/` when that variable is set, else
+`~/.config/opencode/`. The bundled `install.sh` / `install.ps1` copies the pieces into
+place:
 
 ```
 skills/   -> .opencode/skills/
@@ -128,9 +130,10 @@ agents/   -> .opencode/agents/
 AGENTS.md -> ./AGENTS.md
 ```
 
-`fixtures/` ships alongside for worked examples and the smoke test. **No plugin
-install** (no `"plugin"` entry in `opencode.json`) is needed — there is no TypeScript
-plugin.
+After a global install the agents' files have to name the real folder, so use the
+installer for that one: a plain copy fits `~/.config/opencode/` only. The tests in `lib/`
+and the examples in `fixtures/` stay in the extension's repository. **No plugin install**
+(no `"plugin"` entry in `opencode.json`) is needed — there is no TypeScript plugin.
 
 ## Safety
 

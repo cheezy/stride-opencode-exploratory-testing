@@ -119,13 +119,13 @@ export interface Folders {
   /** An empty folder for the server to start in; each case names its own project. */
   start: string;
   bin: string;
-  /** What XDG_CONFIG_HOME names. */
+  /** What XDG_CONFIG_HOME names: `config` of `makeFolders`, below the home folder. */
   config: string;
 }
 
-export function makeFolders(root: string): Folders {
+export function makeFolders(root: string, config = ".config"): Folders {
   const home = join(root, "h");
-  const folders = { root, home, tmp: join(root, "t"), start: join(root, "s"), bin: join(root, "b"), config: join(home, ".config") };
+  const folders = { root, home, tmp: join(root, "t"), start: join(root, "s"), bin: join(root, "b"), config: join(home, config) };
   for (const folder of Object.values(folders)) mkdirSync(folder, { recursive: true });
   return folders;
 }

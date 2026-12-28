@@ -30,9 +30,6 @@
 # Broken copies prove that each rule fires. That OpenCode itself keeps these
 # limits is what `bun test/host/run.ts` shows.
 #
-# The installers copy lib/ beside your own agents. There this suite checks the
-# extension's two agents only; in the repository it checks every agent file.
-#
 # There is no PowerShell mirror: the files are the same on every system.
 #
 # Usage:  bash lib/test-agents.sh
@@ -278,8 +275,7 @@ def those(problems, *starts):
     return [problem for problem in problems if problem.startswith(starts)]
 
 
-checkout = (BUNDLE / "install.sh").is_file()
-files = sorted((BUNDLE / "agents").glob("*.md")) if checkout else [BUNDLE / "agents" / name for name in AGENTS]
+files = sorted((BUNDLE / "agents").glob("*.md"))
 missing = [f"agents/{name} is missing" for name in AGENTS if not (BUNDLE / "agents" / name).is_file()]
 expect("the extension's two agent files are there", missing)
 if missing:

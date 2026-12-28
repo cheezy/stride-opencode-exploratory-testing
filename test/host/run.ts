@@ -8,11 +8,11 @@
 // commands in both pinned releases, against a model and an app on 127.0.0.1. It
 // uses no account and none of the user's settings, and it stops and removes
 // everything it made.
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { startAppServer, type AppServer } from "./app-server";
-import { argsOf, casesOf, LISTED, makeProject, problemsOf, REPO, run, runArgs, runCases, scratchIn, SHELLS, type Case, type Install, type Shell } from "./cases";
+import { argsOf, casesOf, installNeighbour, LISTED, makeProject, NEIGHBOUR, problemsOf, REPO, run, runArgs, runCases, scratchIn, SHELLS, type Case, type Install, type Shell } from "./cases";
 import { addressIn, connect, PASSWORD_ENV, type Kind, type OpenCode } from "./drive";
 import { startModelServer, type ModelServer, type Playing } from "./model-server";
 import { launch, ProcessTracker } from "./processes";
@@ -47,23 +47,26 @@ export interface Check {
   detail?: string;
 }
 
-/** One run of OpenCode's server: the shell it runs commands in, and where the plugin is installed. */
+/** One run of OpenCode's server: the shell it runs commands in, where the plugin is installed, and whether a neighbour is installed there before it, after it or not at all. */
 interface Server {
   shell: Shell;
   install: Install;
+  neighbour?: "before" | "after";
 }
 // The global install has a server, and so a home, of its own: in a shared one it
 // would hide a project install that does not work.
 const SERVERS: Server[] = [
-  { shell: "bash", install: "project" },
+  { shell: "bash", install: "project", neighbour: "before" },
   { shell: "zsh", install: "project" },
-  { shell: "bash", install: "global" },
+  { shell: "bash", install: "global", neighbour: "after" },
 ];
+/** The settings folder in the home folder. A global install has to follow XDG_CONFIG_HOME, so its server gets another than the usual one. */
+const SETTINGS = { project: ".config", global: "my settings" };
 const listsOn = ({ shell, install }: Server) => install === "global" || shell === "bash";
 
 export const CHECKS = {
   starts: (host: Host) => `${host}: OpenCode starts`,
-  lists: (host: Host, { install }: Pick<Server, "install">) => `${host}: OpenCode lists the seven commands, both agents and the six skills after a ${install} install`,
+  lists: (host: Host, { install }: Pick<Server, "install">) => `${host}: OpenCode lists the seven commands, both agents and the six skills after a ${install} install, and those of a neighbour`,
   works: (host: Host, { shell }: Pick<Server, "shell">, { name }: Pick<Case, "name">) => `${host} ${shell}: ${name}`,
   alone: (host: Host, { name }: Pick<Case, "name">) => `${host} run: ${name}`,
   outside: (host: Host) => `${host}: nothing calls an address outside this machine`,
@@ -132,10 +135,19 @@ async function prepare(release: Release, dir: string, { limits, signal, tracker 
   return program;
 }
 
-/** Installs the plugin into a project, with its own installer. */
-function installInto(project: string, host: Host, env: Record<string, string>): void {
-  run("/bin/bash", [join(REPO, "install.sh")], project, env);
-  if (host === "V1") pretendInstalled(join(project, ".opencode"));
+/** Installs the plugin into a project or, with `--global`, into the settings folder, with its own installer; and its neighbour in the order that the server names. */
+function installPlugin({ install, neighbour }: Pick<Server, "install" | "neighbour">, cwd: string, folder: string, env: Record<string, string>): void {
+  if (neighbour === "before") installNeighbour(folder);
+  run("/bin/bash", [join(REPO, "install.sh"), ...(install === "global" ? ["--global"] : [])], cwd, env);
+  if (neighbour === "after") installNeighbour(folder);
+}
+
+/** The same for a project, unless the server has a global install. */
+function installInto(project: string, server: Pick<Server, "install" | "neighbour">, host: Host, env: Record<string, string>): void {
+  if (server.install === "global") return;
+  const folder = join(project, ".opencode");
+  installPlugin(server, project, folder, env);
+  if (host === "V1") pretendInstalled(folder);
 }
 
 /** What `list` lacks after `limitMs`: V2 lists a project's files only a moment after it is first asked about it. */
@@ -143,9 +155,9 @@ async function unlisted(opencode: OpenCode, project: string, limitMs: number, si
   const until = Date.now() + limitMs;
   for (;;) {
     const missing: string[] = [];
-    for (const [kind, names] of Object.entries(LISTED)) {
-      const listed = await opencode.list(kind as Kind, project, signal);
-      missing.push(...names.filter((name) => !listed.includes(name)).map((name) => `OpenCode does not list the ${kind} ${name}`));
+    for (const kind of Object.keys(LISTED) as Kind[]) {
+      const listed = await opencode.list(kind, project, signal);
+      missing.push(...[...LISTED[kind], NEIGHBOUR[kind]].filter((name) => !listed.includes(name)).map((name) => `OpenCode does not list the ${kind} ${name}`));
     }
     if (missing.length === 0 || Date.now() > until) return missing;
     await Bun.sleep(100);
@@ -167,11 +179,11 @@ function told(action: NonNullable<Playing["pending"]>): string {
 }
 
 /** Works one case in a project of its own, and says what was wrong. */
-async function work(tested: Case, install: Install, opencode: Pick<OpenCode, "work">, model: ModelServer, app: AppServer, env: Record<string, string>, root: string, context: Context) {
+async function work(tested: Case, server: Pick<Server, "install" | "neighbour">, opencode: Pick<OpenCode, "work">, model: ModelServer, app: AppServer, env: Record<string, string>, root: string, context: Context) {
   const project = join(root, tested.key);
   let playing: Playing | undefined;
   try {
-    makeProject(project, env, () => install === "project" && installInto(project, context.host, env), tested.settings?.(project));
+    makeProject(project, env, () => installInto(project, server, context.host, env), tested.settings?.(project));
     playing = model.play(tested.play(project, app));
     const limit = AbortSignal.timeout(context.limits.case);
     let permissions: string[];
@@ -214,7 +226,8 @@ async function serve(program: string, server: Server, folders: Folders, context:
     }
     writeConfig(host, folders, hostConfig(host, model.url));
     if (install === "global") {
-      run("/bin/bash", [join(REPO, "install.sh"), "--global"], folders.start, env);
+      installPlugin(server, folders.start, join(folders.config, "opencode"), env);
+      if (existsSync(join(folders.home, ".config"))) throw new Error("the global install wrote to ~/.config, which OpenCode does not read when XDG_CONFIG_HOME names another folder");
     }
     const drive = async (over: AbortSignal) => {
       const start = AbortSignal.timeout(limits.start);
@@ -224,11 +237,11 @@ async function serve(program: string, server: Server, folders: Folders, context:
       const opencode = connect(host, url);
       if (listsOn(server)) {
         const project = join(folders.root, "list");
-        makeProject(project, env, () => install === "project" && installInto(project, host, env));
+        makeProject(project, env, () => installInto(project, server, host, env));
         done(CHECKS.lists(host, server), await unlisted(opencode, project, limits.case / 6, over));
       }
       for (const tested of casesOf(host, shell, install).slice(0, context.casesEach)) {
-        const { problems, playing } = await work(tested, install, opencode, model, app, env, folders.root, { ...context, signal: over });
+        const { problems, playing } = await work(tested, server, opencode, model, app, env, folders.root, { ...context, signal: over });
         done(CHECKS.works(host, server, tested), problems, playing && trace(playing));
       }
       if (model.unknown.length > 0) throw new Error(`requests that belong to no case: ${model.unknown.join("; ")}`);
@@ -273,7 +286,7 @@ async function alone(program: string, folders: Folders, context: Context): Promi
           return [];
         },
       };
-      const { problems, playing } = await work(tested, "project", runner, model, app, env, folders.root, context);
+      const { problems, playing } = await work(tested, { install: "project" }, runner, model, app, env, folders.root, context);
       report(CHECKS.alone(host, tested), problems, playing && `${trace(playing)}\n${readLogs(folders, logFile).slice(-3000)}`);
     }
   } finally {
@@ -295,7 +308,7 @@ async function testHost(release: Release, dir: string, context: Context): Promis
   }
   const calls = new Set<string>();
   for (const [i, server] of SERVERS.entries()) {
-    for (const call of await serve(program, server, makeFolders(join(dir, String(i))), context)) calls.add(call);
+    for (const call of await serve(program, server, makeFolders(join(dir, String(i)), SETTINGS[server.install]), context)) calls.add(call);
   }
   for (const call of await alone(program, makeFolders(join(dir, "a")), context)) calls.add(call);
   report(CHECKS.outside(host), [...calls].map((call) => `something tried to reach ${call}`));

@@ -60,9 +60,9 @@
 # triggers left to the heuristics catalog, no use of a tool beside read, grep, glob and skill,
 # and an unchanged no-change-context worked example; the chartering skill's
 # change section; /charter's source list kept in step with the agent; and the
-# fixture's two worked change-context examples checked against that contract.
-# The old edge-case wording is refused in the skill, README.md, AGENTS.md, the
-# fixture and /nightmare-headline as well, each rule with a break-it.
+# two examples in the chartering skill's change-examples.md checked against that contract.
+# The old edge-case wording is refused in the skill, README.md, AGENTS.md, those
+# examples and /nightmare-headline as well, each rule with a break-it.
 # It pins how the commands start their agents: the tools of OpenCode 1 and
 # OpenCode 2, the first reply that only confirms the start, one explorer at a
 # time, a stop that stays a stop, the rules of /pair and /harden in both
@@ -84,13 +84,12 @@
 # helpers and task identifiers out of every rule file.
 #
 # Offline and read-only: it tests file existence and reads agents/*.md,
-# commands/*.md, README.md, HEURISTICS.md, install.sh, install.ps1,
-# docs/project-environment.md, templates/exploratory.md,
-# fixtures/example-charters.md and every .md under skills/ (the references/
+# commands/*.md, README.md, HEURISTICS.md, docs/project-environment.md,
+# templates/exploratory.md, fixtures/example-charters.md and every .md under skills/ (the references/
 # files included) as text with .NET string and regex calls, and the JSON
-# fixture and the JSON fenced in agents/charter-generator.md and
-# fixtures/example-charters.md with ConvertFrom-Json as data — it never
-# executes their contents and never makes a network call. Resolves the plugin
+# fixture and the JSON fenced in agents/charter-generator.md and the chartering
+# skill's change-examples.md with ConvertFrom-Json as data — it never executes their
+# contents and never makes a network call. Resolves the plugin
 # root relative to this script's own location, so it works from any CWD.
 #
 # Exit code: 0 when every check passes; 1 on any failure.
@@ -1527,6 +1526,7 @@ $bugMd      = Join-Path $PluginRoot 'skills/bug-advocacy/SKILL.md'
 $bugRef     = Join-Path $PluginRoot 'skills/bug-advocacy/references/worked-example-and-tone.md'
 
 Test-Reference 'session' 'session-artifacts.md' @('The backlog format', 'The coverage outline format', 'Safety of session artifacts on disk')
+Test-Reference 'chartering' 'change-examples.md' @('From a change context to charters', 'A change no lens trigger matches')
 Test-Reference 'bug-advocacy' 'worked-example-and-tone.md' @(('Worked example ' + $EmDash + ' rating the CSV import session'), 'Say it clearly and dispassionately')
 
 if ((Test-Path -LiteralPath $sessionRef -PathType Leaf) -and (Test-Path -LiteralPath $bugRef -PathType Leaf)) {
@@ -1600,22 +1600,6 @@ if ($pluginRootHits -eq 0) {
     Pass 'no CLAUDE_PLUGIN_ROOT path in skills, references, commands or agents'
 } else {
     Fail "no CLAUDE_PLUGIN_ROOT path in skills, references, commands or agents -- found in $pluginRootHits file(s)"
-}
-
-$installSh = Join-Path $PluginRoot 'install.sh'
-$installPs = Join-Path $PluginRoot 'install.ps1'
-$installOk = $false
-if ((Test-Path -LiteralPath $installSh -PathType Leaf) -and (Test-Path -LiteralPath $installPs -PathType Leaf)) {
-    $installShText = Read-Normalized $installSh
-    $installPsText = Read-Normalized $installPs
-    $installOk = [regex]::IsMatch($installShText, '(?m)^cp -a "\$SRC/skills/\." +"\$OC_DIR/skills/"$') -and
-        $installPsText.Contains("foreach (`$d in @('skills', ") -and
-        [regex]::IsMatch($installPsText, '(?m)^ +Copy-Item \(Join-Path \(Join-Path \$Src \$d\) ''\*''\) -Destination \$dest -Recurse -Force$')
-}
-if ($installOk) {
-    Pass 'install.sh and install.ps1 copy skills/ recursively, so skills/*/references/ is installed'
-} else {
-    Fail 'install.sh and install.ps1 must copy skills/ recursively (cp -a "$SRC/skills/." and Copy-Item -Recurse over ''skills''), or skills/*/references/ is not installed'
 }
 
 function Test-Description([string]$rel, [string[]]$needles) {
@@ -2250,8 +2234,8 @@ if ((Test-Path -LiteralPath $Explorer -PathType Leaf) -and (Test-Path -LiteralPa
 # needs. The triggers stay in the catalog and are never copied here, every
 # existing source value (sfdpot included) is kept, the text names read,
 # grep, glob and skill only, /charter's source list keeps step with the agent, and the
-# no-change-context worked example is unchanged. The fixture's two worked
-# change-context examples are validated against that contract, with the JSON
+# no-change-context worked example is unchanged. The two examples in the chartering
+# skill's change-examples.md are validated against that contract, with the JSON
 # read by ConvertFrom-Json as data. Mirrors the bash section: comparisons are
 # ordinal and case-sensitive except where that section ignores case: its grep -i
 # runs, and the edge-case text checks in its python3 block.
@@ -2260,6 +2244,7 @@ Write-Host 'Change-context mode'
 $CharterGen = Join-Path $PluginRoot 'agents/charter-generator.md'
 $Chartering = Join-Path $PluginRoot 'skills/chartering/SKILL.md'
 $FixCharters = Join-Path $PluginRoot 'fixtures/example-charters.md'
+$ChangeExamples = Join-Path $PluginRoot 'skills/chartering/references/change-examples.md'
 $CharterCmd = Join-Path $PluginRoot 'commands/charter.md'
 $CcNightmare = Join-Path $PluginRoot 'commands/nightmare-headline.md'
 
@@ -2526,12 +2511,13 @@ function Get-ChangeModeProblems([string]$agent, [string]$fixture, [string]$heur,
 }
 
 if ((Test-Path -LiteralPath $CharterGen -PathType Leaf) -and (Test-Path -LiteralPath $Chartering -PathType Leaf) -and
-    (Test-Path -LiteralPath $FixCharters -PathType Leaf) -and (Test-Path -LiteralPath $Heur -PathType Leaf) -and
+    (Test-Path -LiteralPath $FixCharters -PathType Leaf) -and (Test-Path -LiteralPath $ChangeExamples -PathType Leaf) -and (Test-Path -LiteralPath $Heur -PathType Leaf) -and
     (Test-Path -LiteralPath (Join-Path $PluginRoot 'README.md') -PathType Leaf) -and
     (Test-Path -LiteralPath (Join-Path $PluginRoot 'AGENTS.md') -PathType Leaf) -and (Test-Path -LiteralPath $CcNightmare -PathType Leaf)) {
     $ccAgent = Read-Text $CharterGen
     $ccSkill = Read-Text $Chartering
     $ccFix = Read-Text $FixCharters
+    $ccEx = Read-Text $ChangeExamples
     $ccHeur = Read-Text $Heur
     $ccReadme = Read-Text (Join-Path $PluginRoot 'README.md')
     $ccNight = Read-Text $CcNightmare
@@ -2707,7 +2693,7 @@ if ((Test-Path -LiteralPath $CharterGen -PathType Leaf) -and (Test-Path -Literal
         'the old-wording check misses a retired sentence' $CcRetiredCheck $CcRetired
     Test-KiBreakIt 'break-it: a sentence without the old wording fails the retired-sentence check' $CcRetired `
         ($CcRetired + "`nA unit test holds the boundary.") $CcRetiredCheck
-    foreach ($ccDoc in @('skills/chartering/SKILL.md', 'README.md', 'AGENTS.md', 'fixtures/example-charters.md')) {
+    foreach ($ccDoc in @('skills/chartering/SKILL.md', 'README.md', 'AGENTS.md', 'skills/chartering/references/change-examples.md')) {
         Test-CcPin "$ccDoc states the edge-case rule and none of the old wording" `
             "$ccDoc lacks the edge-case rule or still holds the old wording" $CcDocCheck (Read-Text (Join-Path $PluginRoot $ccDoc))
     }
@@ -2746,42 +2732,43 @@ if ((Test-Path -LiteralPath $CharterGen -PathType Leaf) -and (Test-Path -Literal
         (Edit-CcLine $ccFix 'case of a code change is the exception' 'is the exception' 'is no exception') $CcReframeCheck
 
     $ccContractCheck = { param([string]$t) return (Get-ChangeModeProblems $ccAgent $t $ccHeur) }
-    $ccPlainCheck = { param([string]$t) return (Get-ChangeModeProblems $t $ccFix $ccHeur) }
+    $ccPlainCheck = { param([string]$t) return (Get-ChangeModeProblems $t $ccEx $ccHeur) }
     $ccLensExampleCheck = { param([string]$t) return (Get-ChangeModeProblems $ccAgent $t $ccHeur 'lens') }
     $ccNoLensExampleCheck = { param([string]$t) return (Get-ChangeModeProblems $ccAgent $t $ccHeur 'nolens') }
     $ccAskExampleCheck = { param([string]$t) return (Get-ChangeModeProblems $ccAgent $t $ccHeur 'ask') }
-    Test-CcPin 'fixture change-context examples honour the change-mode contract; the plain worked example is unchanged' `
-        'change-mode output contract check failed' $ccContractCheck $ccFix
-    Test-KiBreakIt 'break-it: edge_cases_covered back in the output fails the contract check' $ccFix `
-        (Edit-CcLine $ccFix '"coverage_notes": ' '"coverage_notes": ' '"edge_cases_covered": [], "coverage_notes": ') $ccContractCheck
-    Test-KiBreakIt 'break-it: a charter on a fifth surface fails the contract check' $ccFix `
-        (Edit-CcLine $ccFix '"surface": "source"' '"source"' '"shell"') $ccContractCheck
+    Test-CcPin 'the change-mode examples honour the change-mode contract; the plain worked example is unchanged' `
+        'change-mode output contract check failed' $ccContractCheck $ccEx
+    Test-KiBreakIt 'break-it: edge_cases_covered back in the output fails the contract check' $ccEx `
+        (Edit-CcLine $ccEx '"coverage_notes": ' '"coverage_notes": ' '"edge_cases_covered": [], "coverage_notes": ') $ccContractCheck
+    Test-KiBreakIt 'break-it: a charter on a fifth surface fails the contract check' $ccEx `
+        (Edit-CcLine $ccEx '"surface": "source"' '"source"' '"shell"') $ccContractCheck
     Test-KiBreakIt 'break-it: a surface on the plain worked example fails the contract check' $ccAgent `
         (Edit-CcLine $ccAgent '"rank": 1,' '"rank": 1,' '"rank": 1, "surface": "http",') $ccPlainCheck
 
     Test-CcPin 'change mode still charters the change-risk lenses' `
-        'the change-context example no longer charters the change-risk lenses' $ccLensExampleCheck $ccFix
-    Test-KiBreakIt 'break-it: a change-risk charter with no lens fails the lens-charter check' $ccFix `
-        (Edit-CcLine $ccFix '"lens": "Developer Guidebook",' '"lens": "Developer Guidebook",') $ccLensExampleCheck
-    Test-KiBreakIt 'break-it: a lens not in the heuristics catalog fails the lens-charter check' $ccFix `
-        (Edit-CcLine $ccFix '"lens": "Developer Guidebook"' 'Guidebook' 'Handbook') $ccLensExampleCheck
-    Test-KiBreakIt 'break-it: no charter from a lens fails the lens-charter check' $ccFix `
-        (Edit-CcLine $ccFix '"source": "change-risk"' '"change-risk"' '"requirements"') $ccLensExampleCheck
+        'the change-context example no longer charters the change-risk lenses' $ccLensExampleCheck $ccEx
+    Test-KiBreakIt 'break-it: a change-risk charter with no lens fails the lens-charter check' $ccEx `
+        (Edit-CcLine $ccEx '"lens": "Developer Guidebook",' '"lens": "Developer Guidebook",') $ccLensExampleCheck
+    Test-KiBreakIt 'break-it: a lens not in the heuristics catalog fails the lens-charter check' $ccEx `
+        (Edit-CcLine $ccEx '"lens": "Developer Guidebook"' 'Guidebook' 'Handbook') $ccLensExampleCheck
+    Test-KiBreakIt 'break-it: no charter from a lens fails the lens-charter check' $ccEx `
+        (Edit-CcLine $ccEx '"source": "change-risk"' '"change-risk"' '"requirements"') $ccLensExampleCheck
 
     Test-CcPin 'a change with edge cases and no matching lens yields no edge-case charter' `
-        'the no-matching-lens example charters an edge case or claims a lens' $ccNoLensExampleCheck $ccFix
-    Test-KiBreakIt 'break-it: a change-risk charter when no lens matches fails the no-matching-lens check' $ccFix `
-        (Edit-CcLine $ccFix '"source": "implicit-expectation"' '"source": "implicit-expectation"' '"source": "change-risk", "lens": "Every Surface"') $ccNoLensExampleCheck
-    Test-KiBreakIt 'break-it: an edge case worked into a charter fails the no-matching-lens check' $ccFix `
-        (Edit-CcLine $ccFix '"resources": "the rate tables' 'the rate tables each loader really produces' 'the table holds a single rate') $ccNoLensExampleCheck
+        'the no-matching-lens example charters an edge case or claims a lens' $ccNoLensExampleCheck $ccEx
+    Test-KiBreakIt 'break-it: a change-risk charter when no lens matches fails the no-matching-lens check' $ccEx `
+        (Edit-CcLine $ccEx '"source": "implicit-expectation"' '"source": "implicit-expectation"' '"source": "change-risk", "lens": "Every Surface"') $ccNoLensExampleCheck
+    Test-KiBreakIt 'break-it: an edge case worked into a charter fails the no-matching-lens check' $ccEx `
+        (Edit-CcLine $ccEx '"resources": "the rate tables' 'the rate tables each loader really produces' 'the table holds a single rate') $ccNoLensExampleCheck
 
     Test-CcPin 'an edge case that asks to be chartered gets no charter' `
-        'an edge case that asks to be chartered got one' $ccAskExampleCheck $ccFix
-    Test-KiBreakIt 'break-it: an asking edge case worked into a charter fails its check' $ccFix `
-        (Edit-CcLine $ccFix '"resources": "HEAD, Range' 'HEAD, Range and conditional requests' 'an export of exactly one report') $ccAskExampleCheck
+        'an edge case that asks to be chartered got one' $ccAskExampleCheck $ccEx
+    Test-KiBreakIt 'break-it: an asking edge case worked into a charter fails its check' $ccEx `
+        (Edit-CcLine $ccEx '"resources": "HEAD, Range' 'HEAD, Range and conditional requests' 'an export of exactly one report') $ccAskExampleCheck
 
     foreach ($pair in @(@('agents/charter-generator.md', $cgLines), @('skills/chartering/SKILL.md', $chLines),
-                        @('fixtures/example-charters.md', (Get-NormLines $FixCharters)))) {
+                        @('fixtures/example-charters.md', (Get-NormLines $FixCharters)),
+                        @('skills/chartering/references/change-examples.md', (Get-NormLines $ChangeExamples)))) {
         $leaks = @($pair[1] | Where-Object { $_ -cmatch '(^|[^A-Za-z0-9])[GWD][0-9]{3,}([^0-9]|$)' }).Count
         $project = @($pair[1] | Where-Object { $_ -match 'kanban' }).Count
         if ($leaks -eq 0 -and $project -eq 0) {
@@ -2791,7 +2778,7 @@ if ((Test-Path -LiteralPath $CharterGen -PathType Leaf) -and (Test-Path -Literal
         }
     }
 } else {
-    Fail 'change-context checks need agents/charter-generator.md, skills/chartering/SKILL.md, fixtures/example-charters.md, skills/heuristics/SKILL.md, README.md, AGENTS.md and commands/nightmare-headline.md'
+    Fail 'change-context checks need agents/charter-generator.md, skills/chartering/SKILL.md, skills/chartering/references/change-examples.md, fixtures/example-charters.md, skills/heuristics/SKILL.md, README.md, AGENTS.md and commands/nightmare-headline.md'
 }
 
 # --- App neutrality ---------------------------------------------------------

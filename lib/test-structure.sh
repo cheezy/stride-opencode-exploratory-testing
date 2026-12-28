@@ -60,9 +60,9 @@
 # triggers left to the heuristics catalog, no use of a tool beside read, grep, glob and skill,
 # and an unchanged no-change-context worked example; the chartering skill's
 # change section; /charter's source list kept in step with the agent; and the
-# fixture's two worked change-context examples checked against that contract.
-# The old edge-case wording is refused in the skill, README.md, AGENTS.md, the
-# fixture and /nightmare-headline as well, each rule with a break-it.
+# two examples in the chartering skill's change-examples.md checked against that contract.
+# The old edge-case wording is refused in the skill, README.md, AGENTS.md, those
+# examples and /nightmare-headline as well, each rule with a break-it.
 # It pins how the commands start their agents: the tools of OpenCode 1 and
 # OpenCode 2, the first reply that only confirms the start, one explorer at a
 # time, a stop that stays a stop, the rules of /pair and /harden in both
@@ -84,12 +84,11 @@
 # helpers and task identifiers out of every rule file.
 #
 # Offline and read-only: it stats files and reads agents/*.md, commands/*.md,
-# README.md, HEURISTICS.md, install.sh, install.ps1, docs/project-environment.md,
-# templates/exploratory.md, fixtures/example-charters.md and every .md under
-# skills/ (the references/ files included) as text with grep/awk, and the JSON
-# fixture, the template and the JSON fenced in agents/charter-generator.md and
-# fixtures/example-charters.md with python3 as data — it never executes their
-# contents and never makes a network call. No jq. Resolves the plugin root
+# README.md, HEURISTICS.md, docs/project-environment.md, templates/exploratory.md,
+# fixtures/example-charters.md and every .md under skills/ (the references/ files
+# included) as text with grep/awk, and the JSON fixture, the template and the JSON
+# fenced in agents/charter-generator.md and the chartering skill's change-examples.md
+# with python3 as data — it never executes their contents and never makes a network call. No jq. Resolves the plugin root
 # relative to this script's own location, so it works from any CWD.
 #
 # Exit code: 0 when every check passes; 1 on any failure.
@@ -1286,6 +1285,8 @@ BUG_REF="${PLUGIN_ROOT}/skills/bug-advocacy/references/worked-example-and-tone.m
 
 check_reference session session-artifacts.md \
   'The backlog format' 'The coverage outline format' 'Safety of session artifacts on disk'
+check_reference chartering change-examples.md \
+  'From a change context to charters' 'A change no lens trigger matches'
 check_reference bug-advocacy worked-example-and-tone.md \
   'Worked example — rating the CSV import session' 'Say it clearly and dispassionately'
 
@@ -1345,17 +1346,6 @@ if [ "$PLUGIN_ROOT_HITS" -eq 0 ]; then
   ok "no CLAUDE_PLUGIN_ROOT path in skills, references, commands or agents"
 else
   nope "no CLAUDE_PLUGIN_ROOT path in skills, references, commands or agents -- found in ${PLUGIN_ROOT_HITS} file(s)"
-fi
-
-INSTALL_SH="${PLUGIN_ROOT}/install.sh"
-INSTALL_PS="${PLUGIN_ROOT}/install.ps1"
-if [ -f "$INSTALL_SH" ] && [ -f "$INSTALL_PS" ] \
-    && tr -d '\r' < "$INSTALL_SH" | grep -qE -e '^cp -a "\$SRC/skills/\." +"\$OC_DIR/skills/"$' \
-    && tr -d '\r' < "$INSTALL_PS" | grep -qF -e "foreach (\$d in @('skills', " \
-    && tr -d '\r' < "$INSTALL_PS" | grep -qE -e "^ +Copy-Item \(Join-Path \(Join-Path \\\$Src \\\$d\) '\*'\) -Destination \\\$dest -Recurse -Force$"; then
-  ok "install.sh and install.ps1 copy skills/ recursively, so skills/*/references/ is installed"
-else
-  nope "install.sh and install.ps1 must copy skills/ recursively (cp -a \"\$SRC/skills/.\" and Copy-Item -Recurse over 'skills'), or skills/*/references/ is not installed"
 fi
 
 # $1 = relative path, then the needles its description must keep.
@@ -1956,13 +1946,14 @@ fi
 # needs. The triggers stay in the catalog and are never copied here, every
 # existing source value (sfdpot included) is kept, the text names read,
 # grep, glob and skill only, /charter's source list keeps step with the agent, and the
-# no-change-context worked example is unchanged. The fixture's two worked
-# change-context examples are validated against that contract, with the JSON
+# no-change-context worked example is unchanged. The two examples in the chartering
+# skill's change-examples.md are validated against that contract, with the JSON
 # read by python3 as data. The .ps1 mirror carries the same checks and labels.
 printf '\nChange-context mode\n'
 CHARTER_GEN="${PLUGIN_ROOT}/agents/charter-generator.md"
 CHARTERING="${PLUGIN_ROOT}/skills/chartering/SKILL.md"
 FIX_CHARTERS="${PLUGIN_ROOT}/fixtures/example-charters.md"
+CHANGE_EXAMPLES="${PLUGIN_ROOT}/skills/chartering/references/change-examples.md"
 CHARTER_CMD="${PLUGIN_ROOT}/commands/charter.md"
 CC_NIGHTMARE="${PLUGIN_ROOT}/commands/nightmare-headline.md"
 
@@ -2085,7 +2076,7 @@ cc_retired_problems() {
 }
 
 # The change-mode output contract, over the agent's plain worked example and
-# the fixture's two change-context examples. Each error belongs to a group, so
+# the two change-mode examples. Each error belongs to a group, so
 # a named check can judge its own rule alone; a missing fence or broken JSON is
 # in every group. The texts travel through the environment as data, and python3
 # failing to run prints an error, so the check fails closed.
@@ -2172,21 +2163,22 @@ example("From a change context to charters", "lens", True)
 example("A change no lens trigger matches", "nolens", False)
 print("".join(" [%s]" % e for e in errors), end="")
 '
-# cc_contract_problems <fixture text> [<agent text>] [<group>]
+# cc_contract_problems <examples text> [<agent text>] [<group>]
 cc_contract_problems() {
   CC_FIX_T="$1" CC_AGENT_T="${2:-$CC_AGENT}" CC_GROUP_T="${3:-}" CC_HEUR_T="$CC_HEUR" python3 -I -c "$CC_CONTRACT_PY" 2>&1
 }
 cc_lens_example_problems() { cc_contract_problems "$1" "$CC_AGENT" lens; }
 cc_nolens_example_problems() { cc_contract_problems "$1" "$CC_AGENT" nolens; }
 cc_ask_example_problems() { cc_contract_problems "$1" "$CC_AGENT" ask; }
-cc_plain_example_problems() { cc_contract_problems "$CC_FIX" "$1"; }
+cc_plain_example_problems() { cc_contract_problems "$CC_EX" "$1"; }
 
-if [ -f "$CHARTER_GEN" ] && [ -f "$CHARTERING" ] && [ -f "$FIX_CHARTERS" ] && [ -f "$HEUR" ] &&
+if [ -f "$CHARTER_GEN" ] && [ -f "$CHARTERING" ] && [ -f "$FIX_CHARTERS" ] && [ -f "$CHANGE_EXAMPLES" ] && [ -f "$HEUR" ] &&
    [ -f "${PLUGIN_ROOT}/README.md" ] && [ -f "${PLUGIN_ROOT}/AGENTS.md" ] && [ -f "$CC_NIGHTMARE" ]; then
   CG_TEXT=$(tr -d '\r' < "$CHARTER_GEN")
   CC_AGENT="$CG_TEXT"
   CC_SKILL=$(tr -d '\r' < "$CHARTERING")
   CC_FIX=$(tr -d '\r' < "$FIX_CHARTERS")
+  CC_EX=$(tr -d '\r' < "$CHANGE_EXAMPLES")
   CC_HEUR=$(tr -d '\r' < "$HEUR")
   CC_README=$(tr -d '\r' < "${PLUGIN_ROOT}/README.md")
   CC_NIGHT=$(tr -d '\r' < "$CC_NIGHTMARE")
@@ -2346,7 +2338,7 @@ $CC_RULE_A")" cc_edge_problems
   ki_break_it "break-it: a sentence without the old wording fails the retired-sentence check" "$CC_RETIRED" \
     "$CC_RETIRED
 A unit test holds the boundary." cc_retired_problems
-  for cc_doc in skills/chartering/SKILL.md README.md AGENTS.md fixtures/example-charters.md; do
+  for cc_doc in skills/chartering/SKILL.md README.md AGENTS.md skills/chartering/references/change-examples.md; do
     cc_pin "${cc_doc} states the edge-case rule and none of the old wording" \
       "${cc_doc} lacks the edge-case rule or still holds the old wording" cc_doc_problems "$(tr -d '\r' < "${PLUGIN_ROOT}/${cc_doc}")"
   done
@@ -2390,38 +2382,38 @@ named as covered by a unit test the change lists" cc_doc_problems
   if ! command -v python3 >/dev/null 2>&1; then
     nope "change-mode contract check needs python3 on PATH"
   else
-    cc_pin "fixture change-context examples honour the change-mode contract; the plain worked example is unchanged" \
-      "change-mode output contract check failed" cc_contract_problems "$CC_FIX"
-    ki_break_it "break-it: edge_cases_covered back in the output fails the contract check" "$CC_FIX" \
-      "$(cc_edit_line "$CC_FIX" '"coverage_notes": ' '"coverage_notes": ' '"edge_cases_covered": [], "coverage_notes": ')" cc_contract_problems
-    ki_break_it "break-it: a charter on a fifth surface fails the contract check" "$CC_FIX" \
-      "$(cc_edit_line "$CC_FIX" '"surface": "source"' '"source"' '"shell"')" cc_contract_problems
+    cc_pin "the change-mode examples honour the change-mode contract; the plain worked example is unchanged" \
+      "change-mode output contract check failed" cc_contract_problems "$CC_EX"
+    ki_break_it "break-it: edge_cases_covered back in the output fails the contract check" "$CC_EX" \
+      "$(cc_edit_line "$CC_EX" '"coverage_notes": ' '"coverage_notes": ' '"edge_cases_covered": [], "coverage_notes": ')" cc_contract_problems
+    ki_break_it "break-it: a charter on a fifth surface fails the contract check" "$CC_EX" \
+      "$(cc_edit_line "$CC_EX" '"surface": "source"' '"source"' '"shell"')" cc_contract_problems
     ki_break_it "break-it: a surface on the plain worked example fails the contract check" "$CC_AGENT" \
       "$(cc_edit_line "$CC_AGENT" '"rank": 1,' '"rank": 1,' '"rank": 1, "surface": "http",')" cc_plain_example_problems
 
     cc_pin "change mode still charters the change-risk lenses" \
-      "the change-context example no longer charters the change-risk lenses" cc_lens_example_problems "$CC_FIX"
-    ki_break_it "break-it: a change-risk charter with no lens fails the lens-charter check" "$CC_FIX" \
-      "$(cc_edit_line "$CC_FIX" '"lens": "Developer Guidebook",' '"lens": "Developer Guidebook",')" cc_lens_example_problems
-    ki_break_it "break-it: a lens not in the heuristics catalog fails the lens-charter check" "$CC_FIX" \
-      "$(cc_edit_line "$CC_FIX" '"lens": "Developer Guidebook"' 'Guidebook' 'Handbook')" cc_lens_example_problems
-    ki_break_it "break-it: no charter from a lens fails the lens-charter check" "$CC_FIX" \
-      "$(cc_edit_line "$CC_FIX" '"source": "change-risk"' '"change-risk"' '"requirements"')" cc_lens_example_problems
+      "the change-context example no longer charters the change-risk lenses" cc_lens_example_problems "$CC_EX"
+    ki_break_it "break-it: a change-risk charter with no lens fails the lens-charter check" "$CC_EX" \
+      "$(cc_edit_line "$CC_EX" '"lens": "Developer Guidebook",' '"lens": "Developer Guidebook",')" cc_lens_example_problems
+    ki_break_it "break-it: a lens not in the heuristics catalog fails the lens-charter check" "$CC_EX" \
+      "$(cc_edit_line "$CC_EX" '"lens": "Developer Guidebook"' 'Guidebook' 'Handbook')" cc_lens_example_problems
+    ki_break_it "break-it: no charter from a lens fails the lens-charter check" "$CC_EX" \
+      "$(cc_edit_line "$CC_EX" '"source": "change-risk"' '"change-risk"' '"requirements"')" cc_lens_example_problems
 
     cc_pin "a change with edge cases and no matching lens yields no edge-case charter" \
-      "the no-matching-lens example charters an edge case or claims a lens" cc_nolens_example_problems "$CC_FIX"
-    ki_break_it "break-it: a change-risk charter when no lens matches fails the no-matching-lens check" "$CC_FIX" \
-      "$(cc_edit_line "$CC_FIX" '"source": "implicit-expectation"' '"source": "implicit-expectation"' '"source": "change-risk", "lens": "Every Surface"')" cc_nolens_example_problems
-    ki_break_it "break-it: an edge case worked into a charter fails the no-matching-lens check" "$CC_FIX" \
-      "$(cc_edit_line "$CC_FIX" '"resources": "the rate tables' 'the rate tables each loader really produces' 'the table holds a single rate')" cc_nolens_example_problems
+      "the no-matching-lens example charters an edge case or claims a lens" cc_nolens_example_problems "$CC_EX"
+    ki_break_it "break-it: a change-risk charter when no lens matches fails the no-matching-lens check" "$CC_EX" \
+      "$(cc_edit_line "$CC_EX" '"source": "implicit-expectation"' '"source": "implicit-expectation"' '"source": "change-risk", "lens": "Every Surface"')" cc_nolens_example_problems
+    ki_break_it "break-it: an edge case worked into a charter fails the no-matching-lens check" "$CC_EX" \
+      "$(cc_edit_line "$CC_EX" '"resources": "the rate tables' 'the rate tables each loader really produces' 'the table holds a single rate')" cc_nolens_example_problems
 
     cc_pin "an edge case that asks to be chartered gets no charter" \
-      "an edge case that asks to be chartered got one" cc_ask_example_problems "$CC_FIX"
-    ki_break_it "break-it: an asking edge case worked into a charter fails its check" "$CC_FIX" \
-      "$(cc_edit_line "$CC_FIX" '"resources": "HEAD, Range' 'HEAD, Range and conditional requests' 'an export of exactly one report')" cc_ask_example_problems
+      "an edge case that asks to be chartered got one" cc_ask_example_problems "$CC_EX"
+    ki_break_it "break-it: an asking edge case worked into a charter fails its check" "$CC_EX" \
+      "$(cc_edit_line "$CC_EX" '"resources": "HEAD, Range' 'HEAD, Range and conditional requests' 'an export of exactly one report')" cc_ask_example_problems
   fi
 
-  for file in "$CHARTER_GEN" "$CHARTERING" "$FIX_CHARTERS"; do
+  for file in "$CHARTER_GEN" "$CHARTERING" "$FIX_CHARTERS" "$CHANGE_EXAMPLES"; do
     LEAKS=$(tr -d '\r' < "$file" | grep -cE '(^|[^A-Za-z0-9])[GWD][0-9]{3,}([^0-9]|$)')
     PROJECT=$(tr -d '\r' < "$file" | grep -ci 'kanban')
     if [ "$LEAKS" = "0" ] && [ "$PROJECT" = "0" ]; then
@@ -2431,7 +2423,7 @@ named as covered by a unit test the change lists" cc_doc_problems
     fi
   done
 else
-  nope "change-context checks need agents/charter-generator.md, skills/chartering/SKILL.md, fixtures/example-charters.md, skills/heuristics/SKILL.md, README.md, AGENTS.md and commands/nightmare-headline.md"
+  nope "change-context checks need agents/charter-generator.md, skills/chartering/SKILL.md, skills/chartering/references/change-examples.md, fixtures/example-charters.md, skills/heuristics/SKILL.md, README.md, AGENTS.md and commands/nightmare-headline.md"
 fi
 
 # --- App neutrality ---------------------------------------------------------

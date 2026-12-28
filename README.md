@@ -51,8 +51,9 @@ the [OpenCode](https://opencode.ai) port of the Claude Code plugin
 ## Installation
 
 OpenCode discovers skills in `.opencode/skills/`, commands in `.opencode/commands/`,
-and agents in `.opencode/agents/`, and reads `AGENTS.md` from the project root (or
-the global `~/.config/opencode/` equivalents). There is no catalog to register and
+and agents in `.opencode/agents/`, and reads `AGENTS.md` from the project root. The
+global equivalents are in `$XDG_CONFIG_HOME/opencode/` when that variable is set, else in
+`~/.config/opencode/`. There is no catalog to register and
 no `/plugin` step — this is a content bundle you copy into place, not a packaged
 plugin.
 
@@ -64,7 +65,7 @@ git clone https://github.com/cheezy/stride-opencode-exploratory-testing.git
 # Project-local (.opencode/ in the current directory)
 ./stride-opencode-exploratory-testing/install.sh
 
-# Global (~/.config/opencode/)
+# Global ($XDG_CONFIG_HOME/opencode/, else ~/.config/opencode/)
 ./stride-opencode-exploratory-testing/install.sh --global
 ```
 
@@ -81,7 +82,28 @@ On Windows, use the PowerShell installer:
 .\stride-opencode-exploratory-testing\install.ps1 -Global    # global
 ```
 
-`install.sh` and `install.ps1` behave identically.
+`install.sh` and `install.ps1` install the same files and print the folder they used.
+
+**What an install holds:** the six skills, the seven commands, the two agents and a block
+in `AGENTS.md`. The tests in `lib/` and the examples in `fixtures/` stay in this repository.
+
+**A global install follows `XDG_CONFIG_HOME`.** It goes to `$XDG_CONFIG_HOME/opencode/`
+when that variable holds an absolute path, and to `~/.config/opencode/` when it is unset,
+empty or relative. OpenCode itself uses a relative value as it is, so the installer then
+says that OpenCode will not list the install. Installing again after you set, change or
+unset the variable makes a second install. The installer also writes the folder into the two
+agents' files, whose rules name where they may read their skills. So install again after you
+move the folder. It stops with a message when the path has a `..` in it, or a character that
+those rules cannot carry: a `*`, a `?`, a double quote, a control character or, outside
+Windows, a backslash.
+
+**An older install stays as it is.** Before 0.8.0 a global install always went to
+`~/.config/opencode/`, and the installer also copied this extension's tests and examples
+into `lib/` and `fixtures/` there or in `.opencode/`, where other extensions keep files of
+the same names. The installer removes none of that. It names the files in
+`~/.config/opencode/` that look like an older global install, when OpenCode no longer reads
+that folder, and the files that only older versions used, so that you can remove them if
+nothing else needs them.
 
 #### Your existing `AGENTS.md` is preserved
 
@@ -236,11 +258,12 @@ on when the agent's result arrives):
   (contract `1.1`).
 
 **[`fixtures/`](fixtures/)** — worked examples of the full flow: an
-[example charter set](fixtures/example-charters.md) (with a worked change-context
-example), an
+[example charter set](fixtures/example-charters.md), an
 [example session sheet](fixtures/example-session-sheet.md), and an
 [example debrief](fixtures/example-debrief.md). They double as concrete templates and
-as regression anchors for the smoke tests.
+as regression anchors for the smoke tests. Two more, for a code change, are in the
+`chartering` skill's [`references/change-examples.md`](skills/chartering/references/change-examples.md),
+where the `charter-generator` can read them after an install.
 
 **[`templates/`](templates/)** — [a commented `.exploratory.md` template](templates/exploratory.md),
 placeholders only. Copy it to the root of the project you test as `.exploratory.md`
@@ -296,9 +319,10 @@ the limits in the `permission` block at the top of their files, whatever they ar
   `charter-generator`; `heuristics`, `oracles`, `bug-advocacy` and `session` for the
   `explorer`.
 - **`read`, `grep` and `glob` cannot leave the project directory**, except for the folders
-  of those skills after a global install, scratch directories of the explorer's kind (any
-  folder `opencode/explore.…`, for the `explorer` only), and through a link in the project.
-  OpenCode refuses without a question.
+  of those skills after a global install, which the installer writes into the agents'
+  files, scratch directories of the explorer's kind (any folder `opencode/explore.…`, for
+  the `explorer` only), and through a link in the project. OpenCode refuses without a
+  question.
 - **`read` refuses secret files:** names with `.env` in them, such as `.env.local` and
   `.envrc`, `.stride_auth.md`, and names that end in `.pem` or `.key`, in any folder.
   Other ways to write these names that a Mac's disk takes for the same, such as `.ENV`,
@@ -373,7 +397,7 @@ EXPLORATORY_REPORT_PATH=/absolute/path/to/project/.stride/.exploratory-W123-r1.j
   dispatch also gets a `verify:` line after `status:`. Read the
   findings from the path **you** supplied, never one the summary names. To check a
   written report against the contract, run
-  `EXPLORER_OUTPUT=<path> bash lib/test-structure.sh`.
+  `EXPLORER_OUTPUT=<path> bash lib/test-structure.sh` in a checkout of this repository.
 - **What it refuses.** A relative path, a `..` segment, a quote or control character,
   a path that already exists (a file, a directory or a link — it never overwrites), or a
   path built from anything the explorer read while exploring. A write that the explorer
@@ -527,7 +551,9 @@ the primary sources:
 ## Testing
 
 The quick suites check the extension's files by themselves: the structure, the front
-matter, and the limits of the two agents (`lib/test-agents.sh`, which needs `python3`).
+matter, the limits of the two agents (`lib/test-agents.sh`, which needs `python3`), and
+what both installers put where (`lib/test-install.sh`, which runs `install.ps1` too when
+`pwsh` is there).
 
 ```bash
 bash lib/test-all.sh
@@ -552,7 +578,10 @@ It needs [Bun](https://bun.sh), `git`, `curl`, `zsh`, and `unzip` and `lsof` on 
 `tar` on Linux. It exits with 0 only when every case passed in both versions.
 
 - **What it runs.** OpenCode lists the seven commands, both agents and the six skills
-  after a project install and after a global one. `/explore` goes from a target to a
+  after a project install and after a global one, whose `XDG_CONFIG_HOME` is not the usual
+  folder. Both have a small made-up neighbour beside this extension, installed before it in
+  the project and after it in the global folder, and OpenCode must list the neighbour's
+  command, agent and skill too. `/explore` goes from a target to a
   written debrief: two skills loaded, its questions answered, one `charter-generator`,
   two `explorer` sessions one after the other that call the pretend app with `curl`, the
   command's own shell blocks, and the debrief, the backlog and the coverage outline on
@@ -617,9 +646,9 @@ It needs [Bun](https://bun.sh), `git`, `curl`, `zsh`, and `unzip` and `lsof` on 
   other commands, `/explore` with `--charters`, `--probes`, `--output` or a saved
   `.exploratory.md`, its plan-only path, a run that is stopped, an explorer that never
   answers, the harness of a real test framework or one that
-  `/explore` declares, the explorer's verify mode, `install.ps1`, a global install with
-  another `XDG_CONFIG_HOME`, and OpenCode versions other than the pinned ones. It does not
-  look for the machine-wide settings that an administrator can set for OpenCode.
+  `/explore` declares, the explorer's verify mode, `install.ps1`, and OpenCode versions
+  other than the pinned ones. It does not look for the machine-wide settings that an
+  administrator can set for OpenCode.
 
 To move to a newer OpenCode, change the version and checksums in `RELEASES` in
 `test/host/setup.ts`.
