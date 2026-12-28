@@ -63,10 +63,11 @@ plugin.
 git clone https://github.com/cheezy/stride-opencode-exploratory-testing.git
 
 # Project-local (.opencode/ in the current directory)
-./stride-opencode-exploratory-testing/install.sh
+cd your-project
+/path/to/stride-opencode-exploratory-testing/install.sh
 
-# Global ($XDG_CONFIG_HOME/opencode/, else ~/.config/opencode/)
-./stride-opencode-exploratory-testing/install.sh --global
+# Global ($XDG_CONFIG_HOME/opencode/ when it holds an absolute path, else ~/.config/opencode/)
+/path/to/stride-opencode-exploratory-testing/install.sh --global
 ```
 
 Or install without cloning first, straight from `main`:
@@ -75,14 +76,21 @@ Or install without cloning first, straight from `main`:
 curl -fsSL https://raw.githubusercontent.com/cheezy/stride-opencode-exploratory-testing/main/install.sh | bash
 ```
 
-On Windows, use the PowerShell installer:
+That installs into the current directory; end the line with `| bash -s -- --global` for a
+global install.
+
+On Windows, use the PowerShell installer, from your project's folder for a project-local
+install:
 
 ```powershell
-.\stride-opencode-exploratory-testing\install.ps1            # project-local
-.\stride-opencode-exploratory-testing\install.ps1 -Global    # global
+C:\path\to\stride-opencode-exploratory-testing\install.ps1            # project-local
+C:\path\to\stride-opencode-exploratory-testing\install.ps1 -Global    # global
 ```
 
 `install.sh` and `install.ps1` install the same files and print the folder they used.
+
+Restart OpenCode after an install. OpenCode 2 has a background service that stays: run
+`opencode service restart` first.
 
 **What an install holds:** the six skills, the seven commands, the two agents and a block
 in `AGENTS.md`. The tests in `lib/` and the examples in `fixtures/` stay in this repository.
@@ -105,6 +113,47 @@ the same names. The installer removes none of that. It names the files in
 that folder, and the files that only older versions used, so that you can remove them if
 nothing else needs them.
 
+#### Updating
+
+Get the new version, then run the installer again **for each install you have**: once in
+each project that has one, and once with `--global` (`-Global`) for a global one. An update
+of the global install does not update a project's, and an old agent file in a project can
+bring its old rights back beside a new global install.
+
+```bash
+git -C /path/to/stride-opencode-exploratory-testing pull
+
+cd your-project
+/path/to/stride-opencode-exploratory-testing/install.sh
+
+/path/to/stride-opencode-exploratory-testing/install.sh --global
+```
+
+Then restart OpenCode as above. An update replaces this extension's own files, so make
+changes of yours to an installed agent again.
+
+After a manual install (below), `AGENTS.md` may hold the guidance without the markers of the
+managed block. The installer does not know that text and adds its block beside it: take the
+old text out yourself.
+
+#### Removing
+
+If the install was first made before 0.8.0, run the installer once more and note the files
+in `lib/`, `fixtures/` and the other folders that it names: they are left from that time.
+Then delete them if nothing else needs them, delete these from `.opencode/`, or from the
+global folder, and restart OpenCode:
+
+- in `skills/`: `bug-advocacy/`, `chartering/`, `heuristics/`, `oracles/`, `session/` and
+  `stride-exploratory-testing/`
+- in `commands/`: `charter.md`, `debrief.md`, `explore.md`, `harden.md`,
+  `nightmare-headline.md`, `pair.md` and `recon.md`
+- in `agents/`: `charter-generator.md` and `explorer.md`
+
+Some of these names are common, so check that a file is this extension's before you delete
+it. Then take the managed block described below out of `AGENTS.md`, or, after a manual
+install, the guidance itself. A project's `.exploratory/` folder and `.exploratory.md` hold
+your own charters, notes and settings; keep them or delete them as you like.
+
 #### Your existing `AGENTS.md` is preserved
 
 The installer never overwrites a user-authored `AGENTS.md`. Its guidance is confined
@@ -125,6 +174,12 @@ to a clearly delimited **managed block**:
 
 ### Manual install
 
+This is for a project. For a global install use the installer, which also writes the folder
+of the install into the agents' rules. To update this way, delete the clone in `/tmp` first,
+or `git clone` stops and the old files are copied again. The last line below leaves an
+`AGENTS.md` that exists as it is, so also put the new version's guidance in the place of the
+old in yours.
+
 ```bash
 git clone https://github.com/cheezy/stride-opencode-exploratory-testing.git /tmp/stride-opencode-exploratory-testing
 
@@ -144,7 +199,11 @@ There is **no `"plugin"` step** — this bundle ships no TypeScript plugin.
 
 ## Prerequisites
 
-- **OpenCode** — the extension's skills, commands, and agents run inside it.
+- **OpenCode 1 or OpenCode 2** — the extension's skills, commands, and agents run inside
+  it. The host test under *Testing* runs them in OpenCode 1.19.6 and 2.6.7.
+- **`git`** — to clone this repository, which the piped install does too.
+- **`bash` or zsh, and `curl`** — the explorer writes its shell commands for bash and zsh,
+  and reaches a web application with `curl`.
 - **A target to explore** — a running application (local or a test/staging
   environment you are authorized to test). The extension never requires production
   access and should never be pointed at it.
@@ -651,7 +710,7 @@ It needs [Bun](https://bun.sh), `git`, `curl`, `zsh`, and `unzip` and `lsof` on 
   administrator can set for OpenCode.
 
 To move to a newer OpenCode, change the version and checksums in `RELEASES` in
-`test/host/setup.ts`.
+`test/host/setup.ts`, and the version under *Prerequisites*.
 
 ## How this relates to `stride-opencode`
 

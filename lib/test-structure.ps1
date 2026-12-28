@@ -80,6 +80,9 @@
 # The explorer's one command for its scratch directory, with no bare `mktemp -d`
 # left in any rule file, and what a deny rule and a refused question each do to a
 # session, each with a break-it.
+# The changelog's shape: [Unreleased] first, then each version once, newest first,
+# with its date, and a link line for each if it has any; and that each version
+# README.md and the installers call "before" has an entry, each rule with a break-it.
 # An app-neutrality scan keeps one app's names,
 # helpers and task identifiers out of every rule file.
 #
@@ -3252,6 +3255,57 @@ Require-File 'README.md'    'README'
 Require-File 'AGENTS.md'    'AGENTS.md'
 Require-File 'CHANGELOG.md' 'CHANGELOG'
 Require-File 'LICENSE'      'LICENSE'
+
+# Get-ClProblems <changelog> - what is wrong with its headings and link lines.
+function Get-ClProblems([string]$text) {
+    $n = 0; $last = $null; $versions = @(); $links = @(); $out = ''
+    foreach ($l in ($text -split "`r?`n")) {
+        if ($l.StartsWith('## ', [System.StringComparison]::Ordinal)) {
+            $n++
+            if ($n -eq 1) {
+                if ($l -cne '## [Unreleased]') { $out += ' [the first heading is not Unreleased]' }
+                continue
+            }
+            $m = [regex]::Match($l, '^## \[([0-9]+\.[0-9]+\.[0-9]+)\] - [0-9]{4}-[0-9]{2}-[0-9]{2}\z')
+            if (-not $m.Success) { $out += " [bad heading: $l]"; continue }
+            $v = [version]$m.Groups[1].Value
+            if ($null -ne $last -and $v -ge $last) { $out += " [$v is not older than the version above it]" }
+            $last = $v; $versions += "$v"
+        }
+        $m = [regex]::Match($l, '^\[([0-9]+\.[0-9]+\.[0-9]+)\]: ')
+        if ($m.Success) { $links += $m.Groups[1].Value }
+    }
+    if (-not $versions) { $out += ' [no version]' }
+    if ($links) { foreach ($v in $versions) { if ($links -cnotcontains $v) { $out += " [no link line for $v]" } } }
+    return $out
+}
+# Get-ClUnknown <text> - each version the text calls "before" that has no entry.
+function Get-ClUnknown([string]$text) {
+    $out = ''
+    foreach ($v in @([regex]::Matches($text, '[Bb]efore ([0-9]+\.[0-9]+\.[0-9]+)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)) {
+        if (-not $clText.Contains("## [$v] - ")) { $out += " [$v has no entry]" }
+    }
+    return $out
+}
+Write-Host ''
+Write-Host 'Changelog'
+$clText = Read-Text (Join-Path $PluginRoot 'CHANGELOG.md')
+$clMatch = [regex]::Match($clText, '(?m)^## \[[0-9][0-9.]*\]([^\r\n]*)')
+$clTop = $clMatch.Value
+$clTwo = "## [Unreleased]`n## [0.2.0] - 2026-01-02`n## [0.1.0] - 2026-01-01"
+$clNamed = (@('README.md', 'install.sh', 'install.ps1') | ForEach-Object { Read-Text (Join-Path $PluginRoot $_) }) -join "`n"
+foreach ($pin in @(
+    @('each version in CHANGELOG.md stands once, newest first, with its date', (Get-ClProblems $clText)),
+    @('each version that README.md and the installers call "before" has an entry', (Get-ClUnknown $clNamed)))) {
+    if ($pin[1] -eq '') { Pass $pin[0] } else { Fail "CHANGELOG.md:$($pin[1])" }
+}
+$clCheck = { param($t) Get-ClProblems $t }
+Test-KiBreakIt 'a changelog without its Unreleased heading is refused' $clText $clText.Replace('## [Unreleased]', '') $clCheck
+Test-KiBreakIt 'a version without its date is refused' $clText $clText.Replace($clMatch.Groups[1].Value, '') $clCheck
+Test-KiBreakIt 'a version that stands twice is refused' $clText "$clText`n$clTop" $clCheck
+Test-KiBreakIt 'a link line for one version only is refused' $clTwo "$clTwo`n[0.2.0]: https://example.invalid" $clCheck
+Test-KiBreakIt 'a changelog with no version is refused' $clText '## [Unreleased]' $clCheck
+Test-KiBreakIt 'a version with no entry is refused' $clNamed "$clNamed`nBefore 99.0.0 it did." { param($t) Get-ClUnknown $t }
 
 # This is a content bundle: assert there is NO package.json / plugin.json.
 Write-Host ''

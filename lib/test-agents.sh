@@ -74,7 +74,7 @@ OUTSIDE = ["/", "/etc/*", "/Users/someone/.ssh/*", "/home/someone/*", "/tmp/*", 
            "~/.config/opencode/*", "~/.config/opencode/skills/*", "~/.local/share/opencode/*"]
 # The agents of this extension, and the folders outside the project that each needs besides its skills'.
 AGENTS = {"charter-generator.md": [], "explorer.md": ["*/opencode/explore.*"]}
-SCRATCH = ["/tmp/opencode/explore.Ab12Cd/*", "/private/var/folders/n9/x/T/opencode/explore.Ab12Cd/sub/*"]
+SCRATCH = ["/tmp/opencode/explore.Ab12Cd/*", "/private/var/folders/ab/x/T/opencode/explore.Ab12Cd/sub/*"]
 # What a project's opencode.json may say for one of these agents.
 PROJECTS = [
     {"*": "ask", "bash": "allow", "read": {"*.env": "deny"}},

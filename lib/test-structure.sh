@@ -80,6 +80,9 @@
 # The explorer's one command for its scratch directory, with no bare `mktemp -d`
 # left in any rule file, and what a deny rule and a refused question each do to a
 # session, each with a break-it.
+# The changelog's shape: [Unreleased] first, then each version once, newest first,
+# with its date, and a link line for each if it has any; and that each version
+# README.md and the installers call "before" has an entry, each rule with a break-it.
 # An app-neutrality scan keeps one app's names,
 # helpers and task identifiers out of every rule file.
 #
@@ -2921,6 +2924,46 @@ require_file "README.md"    "README"
 require_file "AGENTS.md"    "AGENTS.md"
 require_file "CHANGELOG.md" "CHANGELOG"
 require_file "LICENSE"      "LICENSE"
+
+# cl_problems <changelog> — what is wrong with its headings and link lines.
+cl_problems() {
+  printf '%s\n' "$1" | LC_ALL=C awk '
+    { sub(/\r$/, "") }
+    /^## / {
+      n++
+      if (n == 1) { if ($0 != "## [Unreleased]") printf " [the first heading is not Unreleased]"; next }
+      if ($0 !~ /^## \[[0-9]+\.[0-9]+\.[0-9]+\] - [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) { printf " [bad heading: %s]", $0; next }
+      v = $2; gsub(/[^0-9.]/, "", v); split(v, a, ".")
+      key = a[1] * 1000000 + a[2] * 1000 + a[3]
+      if (seen && key >= last) printf " [%s is not older than the version above it]", v
+      seen = 1; last = key; versions[++c] = v
+    }
+    /^\[[0-9]+\.[0-9]+\.[0-9]+\]: / { v = $1; gsub(/[^0-9.]/, "", v); link[v] = 1; links++ }
+    END {
+      if (!c) printf " [no version]"
+      if (links) for (i = 1; i <= c; i++) if (!(versions[i] in link)) printf " [no link line for %s]", versions[i]
+    }'
+}
+# cl_unknown <text> — each version the text calls "before" that has no entry.
+cl_unknown() {
+  printf '%s\n' "$1" | LC_ALL=C grep -oE '[Bb]efore [0-9]+\.[0-9]+\.[0-9]+' | sed 's/^[Bb]efore //' | sort -u |
+    while IFS= read -r v; do
+      case "$CL_TEXT" in *"## [$v] - "*) ;; *) printf ' [%s has no entry]' "$v" ;; esac
+    done
+}
+printf '\nChangelog\n'
+CL_TEXT="$(cat "${PLUGIN_ROOT}/CHANGELOG.md")"
+CL_TOP="$(printf '%s\n' "$CL_TEXT" | LC_ALL=C grep -m1 -E '^## \[[0-9]' | tr -d '\r')"
+CL_TWO=$'## [Unreleased]\n## [0.2.0] - 2026-01-02\n## [0.1.0] - 2026-01-01'
+CL_NAMED="$(cat "${PLUGIN_ROOT}/README.md" "${PLUGIN_ROOT}/install.sh" "${PLUGIN_ROOT}/install.ps1")"
+cc_pin "each version in CHANGELOG.md stands once, newest first, with its date" "CHANGELOG.md" cl_problems "$CL_TEXT"
+cc_pin "each version that README.md and the installers call \"before\" has an entry" "CHANGELOG.md" cl_unknown "$CL_NAMED"
+ki_break_it "a changelog without its Unreleased heading is refused" "$CL_TEXT" "$(ki_cut "$CL_TEXT" '## [Unreleased]')" cl_problems
+ki_break_it "a version without its date is refused" "$CL_TEXT" "$(ki_cut "$CL_TEXT" "${CL_TOP#*]}")" cl_problems
+ki_break_it "a version that stands twice is refused" "$CL_TEXT" "$CL_TEXT"$'\n'"$CL_TOP" cl_problems
+ki_break_it "a link line for one version only is refused" "$CL_TWO" "$CL_TWO"$'\n[0.2.0]: https://example.invalid' cl_problems
+ki_break_it "a changelog with no version is refused" "$CL_TEXT" '## [Unreleased]' cl_problems
+ki_break_it "a version with no entry is refused" "$CL_NAMED" "$CL_NAMED"$'\nBefore 99.0.0 it did.' cl_unknown
 
 # This is a content bundle: assert there is NO package.json / plugin.json.
 printf '\nContent-bundle invariant (no packaged-plugin manifest)\n'
