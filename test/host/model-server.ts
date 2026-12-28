@@ -79,6 +79,8 @@ export interface Playing {
   waits: number;
   /** What came after the first reply of the agent the model waits for, or waited for last. */
   heard: string;
+  /** What the person wrote after the command was over. */
+  later: string;
   /** What went wrong; the conversation ends at the first one. */
   problems: string[];
   finished: boolean;
@@ -237,7 +239,7 @@ class Follower {
 }
 
 class Conversation {
-  readonly state: Playing = { received: "", steps: [], agents: [], waits: 0, heard: "", problems: [], finished: false };
+  readonly state: Playing = { received: "", steps: [], agents: [], waits: 0, heard: "", later: "", problems: [], finished: false };
   private follower?: Follower;
   private readonly agents = new Map<AgentRun, Follower>();
   /** Set when the server stops, so that no agent is held back for ever. */
@@ -288,6 +290,8 @@ class Conversation {
       if (!this.follower) {
         state.received = textsOf(messages, "user");
         this.follower = new Follower(this.host, this.play.main(state.received));
+      } else if (this.follower.finished) {
+        state.later = textsOf(messages.slice(messages.findLastIndex(({ role }) => role === "assistant") + 1), "user");
       }
       return this.follower.answer(messages, offered);
     } catch (error) {

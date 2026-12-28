@@ -12,7 +12,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { constants, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { startAppServer, type AppServer } from "./app-server";
-import { casesOf, LISTED, makeProject, problemsOf, REPO, run, runArgs, runCases, scratchIn, SHELLS, type Case, type Install, type Shell } from "./cases";
+import { argsOf, casesOf, LISTED, makeProject, problemsOf, REPO, run, runArgs, runCases, scratchIn, SHELLS, type Case, type Install, type Shell } from "./cases";
 import { addressIn, connect, PASSWORD_ENV, type Kind, type OpenCode } from "./drive";
 import { startModelServer, type ModelServer, type Playing } from "./model-server";
 import { launch, ProcessTracker } from "./processes";
@@ -176,7 +176,7 @@ async function work(tested: Case, install: Install, opencode: Pick<OpenCode, "wo
     const limit = AbortSignal.timeout(context.limits.case);
     let permissions: string[];
     try {
-      permissions = await opencode.work(project, tested.command, tested.args, playing, AbortSignal.any([context.signal, limit]), tested.types);
+      permissions = await opencode.work(project, tested.command, argsOf(tested, project), playing, AbortSignal.any([context.signal, limit]), tested.types, tested.later);
     } catch (error) {
       context.signal.throwIfAborted();
       const reason = limit.aborted ? "the case did not finish within its time limit" : (error as Error).message;
@@ -265,9 +265,9 @@ async function alone(program: string, folders: Folders, context: Context): Promi
     for (const tested of runCases(host).slice(0, casesEach)) {
       const logFile = join(folders.root, `${tested.key}.log`);
       const runner: Pick<OpenCode, "work"> = {
-        async work(project, _command, _args, playing, until) {
+        async work(project, _command, args, playing, until) {
           // `until` ends with the case's own limit, before this one.
-          const { code } = await launch([program, ...runArgs(host, tested)], { cwd: project, env, logFile, limitMs: limits.server, signal: until, tracker });
+          const { code } = await launch([program, ...runArgs(host, { command: tested.command, args })], { cwd: project, env, logFile, limitMs: limits.server, signal: until, tracker });
           if (code !== 0) throw new Error(`opencode run ended with ${code}`);
           if (!playing.finished) throw new Error("opencode run ended before the script was at its end");
           return [];

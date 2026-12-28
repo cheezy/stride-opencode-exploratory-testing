@@ -29,6 +29,24 @@ the [OpenCode](https://opencode.ai) port of the Claude Code plugin
 > explorer directly must send them too. All charters,
 > notes, and debriefs use synthetic data only — no real credentials, hostnames, or
 > customer records.
+>
+> **Never put text from somewhere else into a command's arguments.** OpenCode puts the
+> arguments into the command's text and then runs every shell mark in that text: what
+> stands between an exclamation mark directly followed by a backquote and the next
+> backquote, even when that one is the command's own. It runs that as a command on your
+> machine, without asking and before the model sees anything. This is how OpenCode 1 and
+> OpenCode 2 treat every command, and the commands here cannot prevent it. A charter or a
+> bug that a command wrote for you can quote the app too. There are two safe ways to give
+> a command text from an app, a bug report, a task, a mail or a web page:
+>
+> - save the text in a file and give the file's path, as in `/harden notes/bug.md` or
+>   `/explore the first charter in .exploratory/backlog.md`; or
+> - start the command without the text and send it in a later message. Begin that message
+>   with words of your own, because a message that starts with a slash and a command's
+>   name starts that command.
+>
+> The same goes for a program or an agent that starts a command. OpenCode 1 also gives
+> the model the text of a file that the arguments name with an at sign in front of it.
 
 ## Installation
 
@@ -442,7 +460,8 @@ A first session in OpenCode, end to end (after installing per the section above)
    Stuck on *what could go wrong*? Run `/nightmare-headline the CSV import` first and
    let the worst-case headlines drive the charters.
 
-2. **Explore.** Hand a charter to a full session:
+2. **Explore.** Run a full session on the feature, or name a charter as in
+   `/explore the first charter in .exploratory/backlog.md`:
 
    ```
    /explore the CSV receipt import --timebox 90
@@ -560,7 +579,11 @@ It needs [Bun](https://bun.sh), `git`, `curl`, `zsh`, and `unzip` and `lsof` on 
   install: there the run checks that such a file does open them, as the limits above say.
   It also shows that the explorer's shell reads and writes a file outside the project. Each
   of the other six commands must reach the model with its whole text and the arguments as
-  typed.
+  typed, also when they hold backquotes and end with an exclamation mark. A harmless shell
+  mark in the arguments must run before the model is asked, which keeps the warning under
+  *Safety* true, and `/harden` and `/debrief` must get findings that hold such a mark
+  unchanged from a file and from a later message, with nothing in them run. In OpenCode 1
+  a file that the arguments name with an at sign must come with the command.
 - **What it downloads.** The two pinned OpenCode releases, about 180 MB together, from
   OpenCode's GitHub releases, into a temporary folder. Each is checked against its pinned
   checksum before it is unpacked. To download them only once, save them as

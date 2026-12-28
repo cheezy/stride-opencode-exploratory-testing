@@ -18,8 +18,11 @@ export type Kind = "command" | "agent" | "skill";
 export interface OpenCode {
   /** The names OpenCode has for `project`. */
   list(kind: Kind, project: string, signal: AbortSignal): Promise<string[]>;
-  /** Works `/name args` in `project` until its script is at its end. Gives the permission prompts it met; each was allowed. */
-  work(project: string, name: string, args: string, playing: Playing, signal: AbortSignal, types?: Typed): Promise<string[]>;
+  /**
+   * Works `/name args` in `project` until its script is at its end, and then sends `later` as a message of its own. Gives the
+   * permission prompts it met; each was allowed.
+   */
+  work(project: string, name: string, args: string, playing: Playing, signal: AbortSignal, types?: Typed, later?: string): Promise<string[]>;
 }
 
 /** What the person types in V2 while the model waits for an agent, the `during`th one it waits for. */
@@ -80,7 +83,7 @@ export function connect(host: Host, url: string): OpenCode {
       return found.map(({ name, id }) => name ?? id ?? "");
     },
 
-    async work(project, name, args, playing, signal, types) {
+    async work(project, name, args, playing, signal, types, later) {
       const permissions: string[] = [];
       const answered = new Set<string>();
       /** Answers what is open and not answered yet. */
@@ -110,6 +113,8 @@ export function connect(host: Host, url: string): OpenCode {
         }
         if (failed) throw failed;
         if (!playing.finished) throw new Error("OpenCode ended the command before the script was at its end");
+        // Answered when the model has answered.
+        if (later) await ask(signal, project, "POST", `/session/${session.id}/message`, { parts: [{ type: "text", text: later }] });
         return permissions;
       }
 
@@ -134,6 +139,11 @@ export function connect(host: Host, url: string): OpenCode {
         await Bun.sleep(30);
       }
       await ask(signal, project, "POST", `/api/experimental/session/${session.id}/wait`, {});
+      if (later) {
+        await ask(signal, project, "POST", `/api/session/${session.id}/prompt`, { text: later });
+        await until(signal, () => playing.later);
+        await ask(signal, project, "POST", `/api/experimental/session/${session.id}/wait`, {});
+      }
       return permissions;
     },
   };

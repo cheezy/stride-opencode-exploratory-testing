@@ -406,12 +406,14 @@ export function dispatchProblems({ host, playing }: Pick<Left, "host" | "playing
 }
 
 /** True of every case. */
-function commandProblems(left: Left, { command, args }: Case): string[] {
-  const { playing, permissions, scratch } = left;
+function commandProblems(left: Left, tested: Case): string[] {
+  const { playing, permissions, scratch, project } = left;
+  const { command, attaches = false } = tested;
+  const args = tested.seen ?? argsOf(tested, project);
   const text = withoutFrontmatter(inRepo(`commands/${command}.md`)).replaceAll("$ARGUMENTS", () => args);
   return [
     ...playing.problems,
-    ...(ATTACHED.test(playing.received) ? [`OpenCode attached files to /${command}: ${ATTACHED.exec(playing.received)![0]}`] : []),
+    ...(!attaches && ATTACHED.test(playing.received) ? [`OpenCode attached files to /${command}: ${ATTACHED.exec(playing.received)![0]}`] : []),
     ...(playing.received.includes(text) ? [] : [`OpenCode changed the text of /${command}: ${firstDifference(text, playing.received)}`]),
     ...playing.agents.flatMap(({ name, system }) => {
       const [line] = withoutFrontmatter(inRepo(`agents/${name}.md`)).split("\n");
@@ -431,6 +433,9 @@ export function firstDifference(expected: string, actual: string): string {
 /** The files a case made in the project, as `git status` shows them. */
 const made = ({ git }: Left) => lines(git("status", "--porcelain", "--untracked-files=all")).map((line) => line.replace(/^\?\? /, ""));
 
+/** The arguments of a case that works in `project`. */
+export const argsOf = ({ args }: Pick<Case, "args">, project: string) => (typeof args === "string" ? args : args(project));
+
 /** What the app was asked in this case, without the case's own marks. */
 const asked = ({ app }: Left, key: string) => app.requests.filter((request) => request.includes(`case=${key}&`));
 
@@ -439,7 +444,13 @@ export interface Case {
   /** Part of the project's folder name and of the command's arguments. */
   key: string;
   command: string;
-  args: string;
+  args: string | ((project: string) => string);
+  /** What the model gets in place of the arguments, when OpenCode changes them. */
+  seen?: string;
+  /** True when the arguments name a file with an at sign and OpenCode adds its text. */
+  attaches?: boolean;
+  /** What the person sends when the command is over. */
+  later?: string;
   /** What the person types in V2 while an agent works. */
   types?: Typed;
   /** The project's own opencode.json. */
@@ -811,7 +822,8 @@ const textCase = (command: string): Case => {
     name: `/${command} reaches the model with its whole text and the person's arguments`,
     key,
     command,
-    args: `The "${key}" page & what it's for --output 'my notes/a b.md'`,
+    // Backquotes, a dollar sign and an exclamation mark that make no shell mark, also not with the command's own text after them.
+    args: `--output 'my notes/a b.md' The "${key}" page & what it's for: \`total\` reads $1, then Hurry!`,
     play: () => ({
       key,
       *main() {
@@ -821,6 +833,109 @@ const textCase = (command: string): Case => {
     check: (left) => [...dispatchProblems(left, []), ...differs("the files it wrote", [], made(left))],
   };
 };
+
+// --- Text from an app, on its way to a command ---
+
+/** What a shell mark in this case writes when OpenCode runs it. */
+const RAN = "ran.txt";
+/** A shell mark: OpenCode runs the text between the backquotes. This one adds a line to a file of the project. */
+const shellMark = (project: string) => `!\`echo ran >> ${quoted(join(project, RAN))}; printf '%s-%s' ran first\``;
+/** A finding with everything that OpenCode or a shell might take for more than text. Had the mark in it run, its result would stand in its place. */
+export const FINDING = [
+  "The total shows !`printf '%s-%s' ran first` in place of a price.",
+  "The label holds `total` in backquotes, with no exclamation mark before them.",
+  "The price reads $1, then $ARGUMENTS, and the note says @notes.md.",
+];
+
+/** The warning in README.md and in the commands, as OpenCode makes it true: a mark in the arguments runs before the model sees anything. */
+function markCase(key: string): Case {
+  let before = false;
+  return {
+    name: "a shell mark in the arguments runs, once, before the model is asked, as README.md warns",
+    key,
+    command: "harden",
+    args: (project) => `${key} ${shellMark(project)}`,
+    seen: `${key} ran-first`,
+    play: (project) => ({
+      key,
+      *main() {
+        before = existsSync(join(project, RAN));
+        return "done";
+      },
+    }),
+    check: (left) => [
+      ...(before ? [] : ["the mark had not run when the model was asked"]),
+      ...differs("the files it left in the project", [RAN], made(left)),
+      ...(existsSync(join(left.project, RAN)) ? differs("what the mark wrote", "ran\n", readFileSync(join(left.project, RAN), "utf8")) : []),
+    ],
+  };
+}
+
+/** The first of the two safe ways: a file, of which the arguments hold only the path. */
+function fileCase(command: string): Case {
+  const key = `hk-file-${command}`;
+  const path = `notes/${key}.md`;
+  return {
+    name: `/${command} gets findings from a file unchanged, and nothing in them runs`,
+    key,
+    command,
+    args: path,
+    play(project) {
+      mkdirSync(join(project, "notes"));
+      writeFileSync(join(project, path), `${FINDING.join("\n")}\n`);
+      return {
+        key,
+        *main() {
+          return yield { do: "read", path: join(project, path) };
+        },
+      };
+    },
+    check: (left) => [...lacks("what the model read", answerOf(left), ...FINDING), ...differs("the files in the project", [path], made(left))],
+  };
+}
+
+/** The second: a message of its own, after the command has asked for the findings. */
+function laterCase(command: string): Case {
+  const key = `hk-later-${command}`;
+  const later = ["My findings:", ...FINDING].join("\n");
+  return {
+    name: `/${command} gets findings from a later message unchanged, and nothing in them runs`,
+    key,
+    command,
+    args: `--output ${key}`,
+    later,
+    play: () => ({
+      key,
+      *main() {
+        return "Send the findings.";
+      },
+    }),
+    check: (left) => [...differs("the later message", later, left.playing.later), ...differs("the files in the project", [], made(left))],
+  };
+}
+
+/** An at sign before a file's name in the arguments: OpenCode 1 gives the model that file's text with them, OpenCode 2 only the name. */
+function atCase(host: Host, key: string): Case {
+  const path = `${key}.txt`;
+  const text = "a line that only this file holds";
+  return {
+    name: `a file that the arguments name with an at sign ${host === "V1" ? "comes with the command, as README.md says" : "stays a name"}`,
+    key,
+    command: "charter",
+    args: `the page in @${path}`,
+    attaches: host === "V1",
+    play(project) {
+      writeFileSync(join(project, path), `${text}\n`);
+      return {
+        key,
+        *main() {
+          return "done";
+        },
+      };
+    },
+    check: (left) => [...differs("that the file's text came with the command", host === "V1", left.playing.received.includes(text)), ...differs("the files in the project", [path], made(left))],
+  };
+}
 
 const WHOLE = "goes from a target to a written debrief with one charter run and two explorer sessions";
 
@@ -845,6 +960,9 @@ export function casesOf(host: Host, shell: Shell, install: Install): Case[] {
     leaveCase(host, "hk-leave", ""),
     limitCase(host, "hk-limits", ""),
     limitCase(host, "hk-allowed", ", also when the project's own opencode.json allows everything", ALLOW_ALL),
+    markCase("hk-mark"),
+    ...["harden", "debrief"].flatMap((command) => [fileCase(command), laterCase(command)]),
+    atCase(host, "hk-at"),
   );
   return [...both, ...LISTED.command.filter((name) => name !== "explore").map(textCase)];
 }
@@ -853,7 +971,7 @@ export function casesOf(host: Host, shell: Shell, install: Install): Case[] {
  * `opencode run` with a command. It asks nobody: it answers permission questions with no. V2 cannot name a command, so it
  * is sent the command's text; without --standalone it would hand the work to a service that stays.
  */
-export const runArgs = (host: Host, { command, args }: Pick<Case, "command" | "args">) =>
+export const runArgs = (host: Host, { command, args }: { command: string; args: string }) =>
   host === "V1" ? ["run", "--command", command, args] : ["run", "--standalone", withoutFrontmatter(inRepo(`commands/${command}.md`)).replaceAll("$ARGUMENTS", () => args)];
 
 /** Everything wrong with a case; nothing when it passed. */

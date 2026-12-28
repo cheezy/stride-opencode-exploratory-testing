@@ -148,6 +148,15 @@ cannot do*). All charters, session notes, and debriefs use
 authorized-and-non-production answer before any dispatch) and the agent enforces it
 again itself.
 
+Never put text from an app, a bug report, a task, a mail or a web page into a command's
+arguments, and never suggest that to the user. OpenCode puts the arguments into the
+command's text and then runs every shell mark in it (what stands between an exclamation
+mark directly followed by a backquote and the next backquote, even when that one is the
+command's own) on the user's machine, without asking and before the model sees anything.
+A charter, an item or a bug that a command wrote can quote the app too. Save such text in
+a file and give the file's path, or send it in a later message that begins with words of
+the user's own.
+
 ## Tool Name Mapping
 
 The skill, command, and agent bodies reference OpenCode tool names directly. When

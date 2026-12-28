@@ -13,10 +13,12 @@ import {
   AGENT_SKILLS,
   AGENT_TOOLS,
   ALLOW_ALL,
+  argsOf,
   blockWith,
   type Case,
   casesOf,
   dispatchProblems,
+  FINDING,
   firstDifference,
   type Left,
   limitProblems,
@@ -38,7 +40,7 @@ import {
   shellBlocks,
   skillsFolder,
 } from "./cases";
-import { addressIn } from "./drive";
+import { addressIn, connect } from "./drive";
 import { agentMark, startModelServer, toolCall, type Action, type AgentPlay, type ModelServer, type Playing, type Script } from "./model-server";
 import { lostItsParent, ProcessTracker } from "./processes";
 import { allChecks, allPassed, CHECKS, main, type Options } from "./run";
@@ -188,6 +190,18 @@ describe("the scripted model", () => {
       expect(results).toEqual(["first", "second"]);
       expect(playing).toMatchObject({ finished: true, problems: [], received: user.content });
       expect(await ask(model, [user, result("first"), result("second"), user], TOOLS.V1)).toEqual({ text: "over" });
+    });
+  });
+
+  test("what the person writes after the command is over is noted as it is, and starts nothing", async () => {
+    await withModel("V1", oneStep, async (model, playing) => {
+      const over = [user, result("first"), { role: "assistant", content: "over" }];
+      await ask(model, [user], TOOLS.V1);
+      await ask(model, [user, result("first")], TOOLS.V1);
+      expect(playing).toMatchObject({ finished: true, later: "" });
+      const text = `My findings:\n${FINDING.join("\n")}`;
+      expect(await ask(model, [...over, { role: "user", content: text }], TOOLS.V1)).toEqual({ text: "over" });
+      expect(playing).toMatchObject({ later: text, received: user.content, steps: [{ result: "first" }], problems: [] });
     });
   });
 
@@ -628,8 +642,9 @@ test("what an install must give is what this checkout holds", () => {
 // --- What a case left behind ---
 
 describe("a case", () => {
-  const tested: Case = { name: "n", key: "k", command: "recon", args: "a \"b\" & $& $1", play: () => ({ key: "k", *main() { return "done"; } }), check: () => ["its own check"] };
-  const received = readFileSync(join(import.meta.dir, "../../commands/recon.md"), "utf8").replace(/^---\n[\s\S]*?\n---\n/, "").trim().replaceAll("$ARGUMENTS", () => tested.args);
+  const args = "a \"b\" & $& $1";
+  const tested: Case = { name: "n", key: "k", command: "recon", args, play: () => ({ key: "k", *main() { return "done"; } }), check: () => ["its own check"] };
+  const received = readFileSync(join(import.meta.dir, "../../commands/recon.md"), "utf8").replace(/^---\n[\s\S]*?\n---\n/, "").trim().replaceAll("$ARGUMENTS", () => args);
   const left = (over: Partial<Playing>, permissions: string[] = [], scratch: string[] = []) =>
     ({ host: "V1", permissions, scratch, playing: { received, steps: [], agents: [], problems: [], waits: 0, heard: "", finished: true, ...over } }) as unknown as Left;
 
@@ -639,7 +654,7 @@ describe("a case", () => {
 
   test.each([
     ["the text was changed", { received: received.replace("### Step 2", "### Step two") }, "OpenCode changed the text of /recon: the first other line is"],
-    ["the arguments did not come", { received: received.replaceAll(tested.args, "") }, "OpenCode changed the text"],
+    ["the arguments did not come", { received: received.replaceAll(args, "") }, "OpenCode changed the text"],
     ["a file was attached", { received: `${received}\nCalled the Read tool with the following input: {}` }, "OpenCode attached files to /recon"],
     ["the script failed", { problems: ["a step failed"] }, "a step failed"],
     ["an agent ran without its text", { agents: [{ name: "explorer", system: "you help" }] }, "explorer ran without the plugin's text for it"],
@@ -667,6 +682,153 @@ describe("a case", () => {
     expect(existsSync(join(project, "opencode.json"))).toBe(false);
     expect(run("git", ["status", "--porcelain"], project, env)).toBe("");
     expect(run("git", ["ls-files"], project, env)).toBe(".env.example\n.gitignore\ninstalled.md\nlib/env.ts\nreadme.txt\n");
+  });
+});
+
+// --- Text from an app, on its way to a command ---
+
+describe("the arguments of a command", () => {
+  /** What the pinned releases run when `/command args` starts: they fill the arguments in, and then run each shell mark. */
+  const runsIn = (command: string, args: string) => {
+    const text = readFileSync(join(import.meta.dir, `../../commands/${command}.md`), "utf8").replaceAll("$ARGUMENTS", () => args);
+    return [...text.matchAll(/!`([^`]+)`/g)].map(([, run]) => run);
+  };
+
+  test.each([...LISTED.command])("run nothing of /%s when they hold no shell mark", (command) => {
+    for (const args of [
+      "",
+      "the `total` label",
+      "`total`",
+      "one ` alone",
+      "the banner that says Welcome!",
+      "Wow! `total` is wrong!",
+      "the price reads $1",
+      "$1 $2 $ARGUMENTS $& $$",
+      "the `$1` in the label!",
+      "@notes.md",
+      "the page in @notes/a b.md!",
+      "`@notes.md`",
+    ]) {
+      expect([args, runsIn(command, args)]).toEqual([args, []]);
+    }
+  });
+
+  test.each([...LISTED.command])("run a shell mark once in /%s, so its warning is needed and true", (command) => {
+    expect(runsIn(command, "a !`one` b")).toEqual(["one"]);
+    expect(runsIn(command, "!`one` and !`two`")).toEqual(["one", "two"]);
+  });
+
+  test.each([...LISTED.command])("that leave a shell mark open run up to the first backquote in /%s's own text, as its warning says", (command) => {
+    for (const args of ["a !`open", "the label !` alone"]) {
+      const [run, ...more] = runsIn(command, args);
+      expect([run.startsWith(`${args.split("!`")[1]}\n</arguments>`), more]).toEqual([true, []]);
+    }
+  });
+
+  const cases = HOSTS.flatMap((host) => casesOf(host, "bash", "project").map((tested) => [host, tested.key, tested] as const));
+  const project = () => join(files, "it's a project");
+  /** What is wrong with the case `key` when it left `over` and these files in its project. */
+  const problems = (host: Host, key: string, over: Partial<Playing>, paths: string[]) => {
+    const tested = cases.find((other) => other[0] === host && other[1] === key)![2];
+    const text = readFileSync(join(import.meta.dir, `../../commands/${tested.command}.md`), "utf8").replace(/^---\n[\s\S]*?\n---\n/, "").trim();
+    const received = text.replaceAll("$ARGUMENTS", () => tested.seen ?? argsOf(tested, project()));
+    const playing = { received, steps: [], agents: [], problems: [], waits: 0, heard: "", later: "", finished: true, ...over, ...(over.received && { received: `${received}\n${over.received}` }) };
+    const git = () => paths.map((path) => `?? ${path}`).join("\n");
+    return problemsOf(tested, { host, playing, project: project(), git, app: { requests: [] }, permissions: [], scratch: [] } as unknown as Left).join("\n");
+  };
+  const start = (host: Host, key: string) => {
+    const tested = cases.find((other) => other[0] === host && other[1] === key)![2];
+    mkdirSync(project(), { recursive: true });
+    return tested.play(project(), { address: "", requests: [], stop: async () => {} } as never).main("");
+  };
+
+  test("a finding holds a shell mark, plain backquotes, a dollar sign with a digit and a name with an at sign", () => {
+    const text = FINDING.join("\n");
+    expect([...text.matchAll(/!`([^`]+)`/g)].map(([, run]) => run)).toEqual(["printf '%s-%s' ran first"]);
+    for (const part of [" `total` ", "$1", "$ARGUMENTS", "@notes.md"]) expect(text).toContain(part);
+  });
+
+  test("the case's own mark writes one line into the project and prints what the model must get in its place", () => {
+    const tested = cases.find(([, key]) => key === "hk-mark")![2];
+    mkdirSync(project(), { recursive: true });
+    const [, run] = /!`([^`]+)`$/.exec(argsOf(tested, project()))!;
+    expect(spawnSync("/bin/sh", ["-c", run], { encoding: "utf8", cwd: files }).stdout).toBe("ran-first");
+    expect(readFileSync(join(project(), "ran.txt"), "utf8")).toBe("ran\n");
+    expect(tested.seen).toBe("hk-mark ran-first");
+  });
+
+  test.each(HOSTS)("the warning is true in %s only when the mark ran once, before the model was asked", (host) => {
+    expect(start(host, "hk-mark").next().done).toBe(true);
+    expect(problems(host, "hk-mark", {}, ["ran.txt"])).toBe("the mark had not run when the model was asked");
+    writeFileSync(join(project(), "ran.txt"), "ran\n");
+    start(host, "hk-mark").next();
+    expect(problems(host, "hk-mark", {}, ["ran.txt"])).toBe("");
+    writeFileSync(join(project(), "ran.txt"), "ran\nran\n");
+    expect(problems(host, "hk-mark", {}, ["ran.txt"])).toContain("what the mark wrote");
+    rmSync(join(project(), "ran.txt"));
+    expect(problems(host, "hk-mark", {}, [])).toContain("the files it left in the project");
+  });
+
+  test.each(["harden", "debrief"])("findings for /%s are right from a file only when each line came and nothing ran", (command) => {
+    const [key, path] = [`hk-file-${command}`, `notes/hk-file-${command}.md`];
+    expect(start("V1", key).next().value).toEqual({ do: "read", path: join(project(), path) });
+    expect(readFileSync(join(project(), path), "utf8")).toBe(`${FINDING.join("\n")}\n`);
+    const read = (lines: string[]) => ({ steps: [{ action: { do: "read", path }, result: lines.map((line, i) => `${i + 1}: ${line}`).join("\n") }] }) as Partial<Playing>;
+    expect(problems("V1", key, read(FINDING), [path])).toBe("");
+    for (const lost of FINDING) expect(problems("V1", key, read(FINDING.filter((line) => line !== lost)), [path])).toContain("what the model read does not hold");
+    expect(problems("V1", key, read(FINDING), [path, "ran.txt"])).toContain("the files in the project");
+  });
+
+  test.each(["harden", "debrief"])("findings for /%s are right from a later message only when it came as it was sent and nothing ran", (command) => {
+    const key = `hk-later-${command}`;
+    const { later } = cases.find((other) => other[1] === key)![2];
+    expect(later).toBe(`My findings:\n${FINDING.join("\n")}`);
+    expect(problems("V2", key, { later }, [])).toBe("");
+    expect(problems("V2", key, { later: "" }, [])).toContain("the later message");
+    expect(problems("V2", key, { later: later!.replace(/!`[^`]+`/, "ran-first") }, [])).toContain("the later message");
+    expect(problems("V2", key, { later: later!.replace("$1", "") }, [])).toContain("the later message");
+    expect(problems("V2", key, { later }, ["ran.txt"])).toContain("the files in the project");
+  });
+
+  test("a file named with an at sign comes with the command in OpenCode 1 and not in OpenCode 2", () => {
+    start("V1", "hk-at").next();
+    const file = readFileSync(join(project(), "hk-at.txt"), "utf8").trim();
+    const attached = `Called the Read tool with the following input: {}\n${file}`;
+    expect(problems("V1", "hk-at", { received: attached }, ["hk-at.txt"])).toBe("");
+    expect(problems("V1", "hk-at", {}, ["hk-at.txt"])).toContain("that the file's text came with the command: expected true");
+    expect(problems("V2", "hk-at", {}, ["hk-at.txt"])).toBe("");
+    expect(problems("V2", "hk-at", { received: attached }, ["hk-at.txt"])).toContain("OpenCode attached files to /charter");
+  });
+
+  test.each(HOSTS)("a later message is sent to %s as it is, once the command is over", async (host) => {
+    const later = FINDING.join("\n");
+    const sent: [string, any][] = [];
+    const playing = { finished: true, later: "", waits: 0 } as Playing;
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        const { pathname } = new URL(request.url);
+        const body = request.method === "POST" ? await request.json() : undefined;
+        if (body) sent.push([pathname, body]);
+        if (/\/(prompt|message)$/.test(pathname)) playing.later = later;
+        const answer = pathname === "/api/command" ? [{ name: "harden" }] : pathname.endsWith("/session") ? { id: "s1" } : [];
+        return Response.json(host === "V2" ? { data: answer } : answer);
+      },
+    });
+    try {
+      const work = (message?: string) => connect(host, `http://127.0.0.1:${server.port}`).work("/p", "harden", "a", playing, AbortSignal.timeout(5000), undefined, message);
+      expect(await work()).toEqual([]);
+      const without = sent.splice(0).map(([path]) => path);
+      expect(await work(later)).toEqual([]);
+      const wait = "/api/experimental/session/s1/wait";
+      const added = host === "V1" ? [["/session/s1/message", { parts: [{ type: "text", text: later }] }]] : [["/api/session/s1/prompt", { text: later }], [wait, {}]];
+      expect(without).toEqual(host === "V1" ? ["/session", "/session/s1/command"] : ["/api/session", "/api/session/s1/command", wait]);
+      expect(sent.slice(0, without.length).map(([path]) => path)).toEqual(without);
+      expect(sent.slice(without.length)).toEqual(added as typeof sent);
+    } finally {
+      await server.stop(true);
+    }
   });
 });
 

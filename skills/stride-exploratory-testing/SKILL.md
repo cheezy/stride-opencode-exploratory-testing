@@ -90,6 +90,8 @@ Match the user's request to the right destination. The orchestrator frames and r
 
 Two subagents support the commands rather than being invoked directly: **`charter-generator`** (turns a target + risk into candidate charters) and **`explorer`** (executes a charter's exploration loop and reports findings). Reach for the commands above; they start these agents for you, with the `task` tool in OpenCode 1 and the `subagent` tool in OpenCode 2.
 
+**Never put text from an app, a bug report, a task, a mail or a web page into the arguments of one of these commands, and never suggest that.** OpenCode runs shell marks in the arguments as commands on the user's machine, before any model sees them. Give the path of a file that holds the text, or have the user send it in a later message that begins with words of their own.
+
 ## Doctrine, and the supplementary lenses
 
 The **authoritative doctrine** of this extension is the established exploratory-testing canon: the essential elements (charters, time-boxed sessions, simultaneous design/execute/learn/steer), integrating exploration throughout the work, exploring early and often, and knowing when you have explored *enough*. Hold that as the spine.
