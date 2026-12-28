@@ -1,8 +1,10 @@
 # Top-level smoke-test runner for the stride-opencode-exploratory-testing bundle.
 # PowerShell mirror of test-all.sh.
 #
-# Runs the structure check and the frontmatter check, and exits non-zero if
-# EITHER fails — so it can gate a release. Offline and read-only. Resolves its
+# Runs the structure check, the frontmatter check and the check of the agents'
+# limits, and exits non-zero if ANY of them fails — so it can gate a release.
+# The last one has no PowerShell mirror: it runs when bash and python3 are on
+# PATH, and is named as skipped when they are not. Offline and read-only. Resolves its
 # sibling scripts relative to its own location, so it works from any CWD.
 #
 # Usage:  pwsh -File lib/test-all.ps1
@@ -28,6 +30,15 @@ Write-Host ''
 Write-Host '=== frontmatter ==='
 & $Interpreter -NoProfile -File (Join-Path $ScriptDir 'test-frontmatter.ps1')
 if ($LASTEXITCODE -ne 0) { $fail = 1 }
+
+Write-Host ''
+Write-Host '=== agent limits ==='
+if ((Get-Command bash -ErrorAction SilentlyContinue) -and (Get-Command python3 -ErrorAction SilentlyContinue)) {
+    & bash (Join-Path $ScriptDir 'test-agents.sh')
+    if ($LASTEXITCODE -ne 0) { $fail = 1 }
+} else {
+    Write-Host 'skipped: test-agents.sh needs bash and python3 on PATH'
+}
 
 Write-Host ''
 Write-Host '========================='

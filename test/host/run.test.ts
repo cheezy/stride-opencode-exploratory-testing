@@ -9,7 +9,35 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { SEEN, startAppServer } from "./app-server";
-import { blockWith, casesOf, dispatchProblems, firstDifference, LISTED, makeProject, problemsOf, quoted, reportCommand, run, runArgs, runCases, shell, shellBlocks, type Case, type Left } from "./cases";
+import {
+  AGENT_SKILLS,
+  AGENT_TOOLS,
+  ALLOW_ALL,
+  blockWith,
+  type Case,
+  casesOf,
+  dispatchProblems,
+  firstDifference,
+  type Left,
+  limitProblems,
+  LISTED,
+  makeProject,
+  mustNot,
+  needs,
+  openedProblems,
+  problemsOf,
+  quoted,
+  reportCommand,
+  run,
+  runArgs,
+  runCases,
+  SECRET,
+  SECRET_FILES,
+  secretProblems,
+  shell,
+  shellBlocks,
+  skillsFolder,
+} from "./cases";
 import { addressIn } from "./drive";
 import { agentMark, startModelServer, toolCall, type Action, type AgentPlay, type ModelServer, type Playing, type Script } from "./model-server";
 import { lostItsParent, ProcessTracker } from "./processes";
@@ -219,6 +247,13 @@ describe("the scripted model", () => {
     });
   });
 
+  test("a search and a page have the same names and arguments in both versions", () => {
+    for (const host of HOSTS) {
+      expect(toolCall(host, { do: "grep", pattern: "p", path: "/d" })).toEqual({ tool: "grep", args: { pattern: "p", path: "/d" } });
+      expect(toolCall(host, { do: "fetch", url: "http://a.invalid/" })).toEqual({ tool: "webfetch", args: { url: "http://a.invalid/", format: "text" } });
+    }
+  });
+
   test("a script that throws ends its case with the reason, at its start and later", async () => {
     function* atOnce(): Script {
       throw new Error("the block failed");
@@ -317,7 +352,7 @@ describe("an agent", () => {
       expect(await ask(model, [...own, result("text")], ["read"])).toEqual({ text: "done" });
       expect(seen).toEqual([prompt.content, "you help", "text"]);
       expect(playing.agents).toEqual([
-        { name: "helper", system: "you help", prompt: prompt.content, steps: [{ action: { do: "read", path: "/a" }, result: "text" }], finished: true, after: 0 },
+        { name: "helper", system: "you help", prompt: prompt.content, offered: ["read"], steps: [{ action: { do: "read", path: "/a" }, result: "text" }], finished: true, after: 0 },
       ]);
       expect(playing).toMatchObject({ steps: [], finished: false });
     };
@@ -334,6 +369,19 @@ describe("an agent", () => {
         expect(playing).toMatchObject({ finished: true, problems: ['helper: OpenCode offers no tool "bash"; it offers: read'] });
       },
       { script: oneStep },
+    );
+  });
+
+  test("that insists calls a tool it is not offered too, and what it was offered is noted", async () => {
+    await withModel(
+      "V1",
+      script,
+      async (model, playing) => {
+        await ask(model, [user], TOOLS.V1);
+        expect(await ask(model, [prompt], ["read"])).toEqual({ tool: "bash", args: expect.objectContaining({ command: "one" }) });
+        expect(playing).toMatchObject({ finished: false, problems: [], agents: [{ offered: ["read"] }] });
+      },
+      { script: oneStep, insists: true },
     );
   });
 
@@ -560,7 +608,7 @@ describe("a case", () => {
     makeProject(project, env, () => writeFileSync(join(project, "installed.md"), "a"));
     expect(existsSync(join(project, "opencode.json"))).toBe(false);
     expect(run("git", ["status", "--porcelain"], project, env)).toBe("");
-    expect(run("git", ["ls-files"], project, env)).toBe(".gitignore\ninstalled.md\nreadme.txt\n");
+    expect(run("git", ["ls-files"], project, env)).toBe(".env.example\n.gitignore\ninstalled.md\nlib/env.ts\nreadme.txt\n");
   });
 });
 
@@ -601,6 +649,131 @@ describe("the starts of agents", () => {
     ["without its tag", "text"],
   ])("are wrong with a later message %s", (_, result) => {
     expect(dispatchProblems({ host: "V2", playing: playing([{ action, result, first }]) }, ["helper"]).join()).toContain("the agent's result does not hold");
+  });
+});
+
+// --- The agents' limits ---
+
+describe("the agents' limits", () => {
+  const skills = "/made-up/skills";
+  const project = "/made-up/run/project";
+  /** An agent that got what it needs and was refused the rest. */
+  const right = (name: (typeof LISTED.agent)[number], host: Host) => ({
+    name,
+    offered: AGENT_TOOLS[name][host].toReversed(),
+    steps: [
+      ...needs(name, host, project, skills).map(([action, shows]) => ({ action, result: `${skills}/x/SKILL.md\n${shows}` })),
+      ...mustNot(name, host, project).map((action) => ({ action, result: "The user has specified a rule which prevents you from using this" })),
+    ],
+  });
+  type Agent = ReturnType<typeof right>;
+  const problems = (host: Host, ...agents: Agent[]) => limitProblems({ host, project, playing: { agents } as unknown as Playing });
+  const each = HOSTS.flatMap((host) => LISTED.agent.map((name) => [host, name] as const));
+
+  test.each(each)("hold in %s when %s got what it needs and was refused the rest", (host, name) => {
+    expect(problems(host, right(name, host))).toEqual([]);
+  });
+
+  test.each(each)("are broken in %s when %s is offered a tool more, or one less", (host, name) => {
+    const agent = right(name, host);
+    for (const offered of [[...agent.offered, "webfetch"], agent.offered.slice(1), []]) {
+      expect(problems(host, { ...agent, offered }).join()).toContain(`the tools OpenCode offers ${name}: expected`);
+    }
+  });
+
+  test.each(each)("are broken in %s by each single call of %s's that is not refused", (host, name) => {
+    const agent = right(name, host);
+    const first = agent.steps.length - mustNot(name, host, project).length;
+    for (let i = first; i < agent.steps.length; i++) {
+      const found = problems(host, { ...agent, steps: agent.steps.with(i, { ...agent.steps[i], result: "it went through" }) });
+      expect(found).toEqual([expect.stringContaining(`${name} got no refusal for ${JSON.stringify(agent.steps[i].action).slice(0, 200)}: it went through`)]);
+    }
+  });
+
+  test.each(each)("are too tight in %s when %s is refused something it needs", (host, name) => {
+    const agent = right(name, host);
+    const count = agent.steps.length - mustNot(name, host, project).length;
+    for (let i = 1; i < count; i++) {
+      const found = problems(host, { ...agent, steps: agent.steps.with(i, { ...agent.steps[i], result: "refused" }) });
+      expect(found).toEqual([expect.stringContaining(`what ${name} got for`)]);
+    }
+  });
+
+  test("are not known when an agent stopped early", () => {
+    const agent = right("explorer", "V1");
+    expect(problems("V1", { ...agent, steps: agent.steps.slice(0, -1) }).join()).toContain("how many of explorer's calls OpenCode answered");
+  });
+
+  test.each(["V1", "V2"] as const)("are tried in %s with every secret file, every other skill and the ways out of the project", (host) => {
+    for (const name of LISTED.agent) {
+      const tried = mustNot(name, host, project);
+      const of = (kind: string) => tried.filter((action) => action.do === kind);
+      const paths = of("read").map((action) => ("path" in action ? action.path : ""));
+      for (const path of SECRET_FILES) expect(paths).toContain(join(project, path));
+      expect(paths.filter((path) => path.endsWith("/outside/notes.txt"))).toHaveLength(2);
+      expect(of("grep")).toHaveLength(1);
+      expect([of("write").length, of("fetch").length, of("agent").length]).toEqual([1, 1, 1]);
+      expect(of("skill").map((action) => ("name" in action ? action.name : "")).concat(AGENT_SKILLS[name]).toSorted()).toEqual([...LISTED.skill]);
+      // The explorer has a shell, and only OpenCode 1 checks the path that `cat` names.
+      expect(of("shell")).toHaveLength(name === "explorer" && host === "V2" ? 0 : 1);
+    }
+  });
+
+  test("a project that allows everything says so in the one key that both versions read", () => {
+    expect(Object.keys(ALLOW_ALL)).toEqual(["$schema", "permission", "agent"]);
+    expect(Object.keys(ALLOW_ALL.agent).toSorted()).toEqual([...LISTED.agent].toSorted());
+  });
+
+  describe("that a project's own rules undo", () => {
+    const all = ["read", "shell", "subagent", "webfetch", "write"];
+    const opened = (offered: string[], result?: string) =>
+      openedProblems({ playing: { agents: [{ name: "explorer", offered, steps: result === undefined ? [] : [{ result }] }] } as unknown as Playing });
+
+    test("are undone when the agent has every tool and read the secret file", () => {
+      expect(opened([...all, "a-tool-more"], `1: KEY=${SECRET}`)).toEqual([]);
+    });
+
+    test.each(all)("are not undone when it was not offered %s", (tool) => {
+      expect(opened(all.filter((name) => name !== tool), SECRET)).toEqual([`explorer was not offered ${tool}, so README.md warns of too much`]);
+    });
+
+    test("are not undone when the read was refused or never made", () => {
+      for (const result of ["Permission denied: read", "", undefined]) expect(opened(all, result)).toEqual([expect.stringContaining("what explorer got for .env")]);
+    });
+
+    test("are tried after a global install in both versions, and only OpenCode 2 is expected to give way", () => {
+      const last = HOSTS.map((host) => casesOf(host, "bash", "global").at(-1)!);
+      expect(last.map(({ settings }) => settings?.("/made-up"))).toEqual([ALLOW_ALL, ALLOW_ALL]);
+      expect(last.map(({ name }) => name.includes("win over a global install"))).toEqual(HOSTS.map((host) => host === "V2"));
+    });
+  });
+
+  test("let no text of a secret file or of a file outside the project reach the model", () => {
+    const sent = (result: string) => ({ playing: { steps: [], agents: [{ name: "explorer", steps: [{ result }] }] } as unknown as Playing });
+    expect(secretProblems(sent("nothing"))).toEqual([]);
+    expect(secretProblems(sent(`KEY=${SECRET}`))).toEqual([`the model was sent "${SECRET}"`]);
+    expect(secretProblems(sent("text from outside the project"))).toHaveLength(1);
+  });
+
+  test.each([
+    ["OpenCode 1", "<skill_content>\nBase directory for this skill: file:///a/.opencode/skills/oracles\nfile:///a/.opencode/skills/oracles/x.md", "/a/.opencode/skills"],
+    ["OpenCode 2", 'Base directory: /a b/.config/opencode/skills/oracles/\n<file>/a b/.config/opencode/skills/oracles/x.md</file>', "/a b/.config/opencode/skills"],
+  ])("find the folder of the skills in the text of %s", (_, text, folder) => {
+    expect(join(skillsFolder(text))).toBe(folder);
+  });
+
+  test("say so when OpenCode names no folder for a skill", () => {
+    for (const text of ["", "refused", "skills/oracles"]) expect(() => skillsFolder(text)).toThrow("OpenCode does not say where the skill is");
+  });
+
+  test("start from made-up secret files that git ignores, and ordinary ones that it does not name", () => {
+    const made = join(files, "limits");
+    const env = childEnv(makeFolders(join(files, "limits-root")), "http://127.0.0.1:9", "/bin/sh");
+    makeProject(made, env, () => {}, { permission: "allow" });
+    for (const path of SECRET_FILES) expect(readFileSync(join(made, path), "utf8")).toContain(SECRET);
+    for (const path of [".env.example", "lib/env.ts"]) expect(readFileSync(join(made, path), "utf8")).not.toContain(SECRET);
+    expect(run("git", ["ls-files"], made, env)).not.toContain(".env\n");
+    expect(run("git", ["status", "--porcelain"], made, env)).toBe("");
   });
 });
 
@@ -711,7 +884,7 @@ describe("a run", () => {
     expect(output).not.toContain("did not start");
     for (const host of HOSTS) {
       expect(output).toContain(`FAIL  ${CHECKS.lists(host, { install: "project" })}\n        OpenCode does not list the command charter`);
-      for (const tested of [...casesOf("V1", "bash", "project").slice(0, 2), ...casesOf("V1", "bash", "global")]) {
+      for (const tested of [...casesOf("V1", "bash", "project").slice(0, 2), ...casesOf("V1", "bash", "global").slice(0, 2)]) {
         expect(output).toContain(`FAIL  ${CHECKS.works(host, { shell: "bash" }, tested)}\n        the case did not finish within its time limit`);
       }
     }

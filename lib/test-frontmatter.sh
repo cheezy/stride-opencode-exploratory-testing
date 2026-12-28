@@ -4,12 +4,12 @@
 # Asserts the OpenCode frontmatter contract on every discovered file:
 #   - skills/*/SKILL.md   -> name + description
 #   - commands/*.md       -> description         (NOT allowed-tools/argument-hint)
-#   - agents/*.md         -> description + mode + tools
+#   - agents/*.md         -> description + mode + permission (NOT tools)
 #
 # An OpenCode agent derives its name from the filename, so agents are NOT
 # required to carry a `name` key. Commands carry only a description. The parser
 # handles both the inline (`description: text`) and block-scalar
-# (`description: |`) forms, and the `tools:` map form.
+# (`description: |`) forms, and the `permission:` map form.
 #
 # Offline and read-only: it PARSES frontmatter with grep/awk only — it never
 # evals or executes file contents, and never depends on jq. Resolves the plugin
@@ -99,12 +99,22 @@ for f in "${PLUGIN_ROOT}"/commands/*.md; do
 done
 [ "$found_any" -eq 1 ] || nope "no commands/*.md files found"
 
-printf '\nAgents (require: description, mode, tools)\n'
+# fm_has_tools <file> -- true when the frontmatter has a top-level tools key, quoted or not.
+fm_has_tools() {
+  tr -d '\r' < "$1" | awk 'NR == 1 { if ($0 != "---") exit; next } $0 == "---" { exit } /^["\047]?tools["\047]?[ \t]*:/ { found = 1; exit } END { exit found ? 0 : 1 }'
+}
+
+printf '\nAgents (require: description, mode, permission; no tools)\n'
 found_any=0
 for f in "${PLUGIN_ROOT}"/agents/*.md; do
   [ -f "$f" ] || continue
   found_any=1
-  check_keys "$f" "agents/$(basename "$f")" description mode tools
+  check_keys "$f" "agents/$(basename "$f")" description mode permission
+  if fm_has_tools "$f"; then
+    nope "agents/$(basename "$f") — has a tools map; only its permission block may set its limits"
+  else
+    ok "agents/$(basename "$f") — has no tools map"
+  fi
 done
 [ "$found_any" -eq 1 ] || nope "no agents/*.md files found"
 

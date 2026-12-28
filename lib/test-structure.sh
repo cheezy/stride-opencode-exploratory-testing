@@ -52,10 +52,12 @@
 # using it only once confirmed, the explorer's optional PROBE_HARNESS surface
 # with probe files written through bash, and contract 1.1's
 # session_sheet.surfaces_used.
+# It pins the entries of each agent's permission block, which refuses every
+# tool first, and refuses a tools map.
 # It pins the charter-generator's change mode: the optional change context
 # input labelled untrusted data, the change-risk source value with sfdpot and
 # every other value kept, the surface field, no edge case ever chartered, lens
-# triggers left to the heuristics catalog, the read/grep/glob-only tools map
+# triggers left to the heuristics catalog, no use of a tool beside read, grep, glob and skill,
 # and an unchanged no-change-context worked example; the chartering skill's
 # change section; /charter's source list kept in step with the agent; and the
 # fixture's two worked change-context examples checked against that contract.
@@ -276,21 +278,10 @@ if [ -f "$EXPLORER" ] && [ -f "$ADVOCACY" ]; then
   fi
 
   # Observation surface: OpenCode's webfetch returns converted content, not the
-  # response the app sent, so the explorer has it switched off and observes HTTP
-  # with curl through bash. A charter needing an observation no tool can make
-  # ends no_observation_surface (status blocked), never a judgement from source.
-  EX_FRONT=$(tr -d '\r' < "$EXPLORER" | awk 'NR == 1 && /^---$/ { f = 1; next } f && /^---$/ { exit } f { print }')
-  MISSING_TOOLS=""
-  for line in '  webfetch: false' '  bash: true' '  edit: false' '  write: false'; do
-    printf '%s\n' "$EX_FRONT" | grep -qxF -e "$line" || MISSING_TOOLS="${MISSING_TOOLS} [${line#  }]"
-  done
-  printf '%s\n' "$EX_FRONT" | grep -qF -e 'webfetch: true' && MISSING_TOOLS="${MISSING_TOOLS} [webfetch: true is still present]"
-  if [ -z "$MISSING_TOOLS" ]; then
-    ok "explorer frontmatter turns webfetch off and keeps bash on (edit and write off)"
-  else
-    nope "explorer frontmatter tools drifted:${MISSING_TOOLS}"
-  fi
-
+  # response the app sent, so the explorer has it switched off (its permission
+  # block, checked further down) and observes HTTP with curl through bash. A
+  # charter needing an observation no tool can make ends no_observation_surface
+  # (status blocked), never a judgement from source.
   MISSING_OBSERVE=""
   for needle in '## What you can observe' '**Observe HTTP with `curl -sS -i` through `bash`.**' \
       '**Never use `webfetch` as an oracle source**' \
@@ -512,7 +503,7 @@ if [ -f "$EXPLORER" ] && [ -f "$EXPLORE_CMD" ] && [ -f "$README_MD" ]; then
     'once and run the same write once more' \
     '**One path, one file**' \
     'never put them on your cleanup list, and never delete them' \
-    '`edit` and `write` are `false` on purpose too' \
+    '`edit` and `write` are refused on purpose too' \
     'is left out of `tool_calls_used`')
   grep -qF -e 'you write files yourself only through `bash`' "$EXPLORER" \
     && MISSING_RP_WRITE="${MISSING_RP_WRITE} [stale: you write files yourself only through bash]"
@@ -1949,8 +1940,8 @@ fi
 # unit test), a change-risk lens is applied only when its trigger in the
 # heuristics catalog matches, and every charter carries the one surface it
 # needs. The triggers stay in the catalog and are never copied here, every
-# existing source value (sfdpot included) is kept, the tools map stays read,
-# grep and glob only, /charter's source list keeps step with the agent, and the
+# existing source value (sfdpot included) is kept, the text names read,
+# grep, glob and skill only, /charter's source list keeps step with the agent, and the
 # no-change-context worked example is unchanged. The fixture's two worked
 # change-context examples are validated against that contract, with the JSON
 # read by python3 as data. The .ps1 mirror carries the same checks and labels.
@@ -2265,14 +2256,6 @@ if [ -f "$CHARTER_GEN" ] && [ -f "$CHARTERING" ] && [ -f "$FIX_CHARTERS" ] && [ 
     fi
   done
 
-  # OpenCode has no tools line; the frontmatter tools map is the read-only pin.
-  CG_TOOLS=$(printf '%s\n' "$CG_TEXT" | awk 'NR == 1 && $0 == "---" {f=1; next} f && $0 == "---" {exit} f && $0 == "tools:" {t=1; next} t && /^[ \t]/ {sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); o = o (o == "" ? "" : ", ") $0; next} t {t=0} END {print o}')
-  if [ "$CG_TOOLS" = "read: true, grep: true, glob: true, bash: false, edit: false, write: false" ]; then
-    ok "charter-generator's tools map stays read, grep and glob only"
-  else
-    nope "charter-generator's tools map changed: expected read, grep, glob true and bash, edit, write false; found: ${CG_TOOLS}"
-  fi
-
   for file in "$CHARTER_GEN" "$CHARTERING"; do
     TRIGGERS=$(tr -d '\r' < "$file" | grep -c 'When a change ')
     TABLES=$(tr -d '\r' < "$file" | grep -cF '| Heuristic | What to try |')
@@ -2513,7 +2496,7 @@ sd_explorer() {
 }
 SD_README=(
   '**What a permission rule does to a session.**'
-  '**`deny`** refuses that one call.'
+  '**A refused call** stops only that call.'
   'answer is no, OpenCode 1 ends the whole session at that call and its findings are'
   'write `deny` and not `ask`'
 )
@@ -2554,6 +2537,59 @@ runs the session without the harness" sd_readme
 else
   nope "agents/explorer.md or docs/project-environment.md is missing"
 fi
+
+printf '\nEach agent holds only the tools it needs\n'
+# OpenCode takes the last rule that matches, so each block starts by refusing
+# every tool and then allows a few. Which files, folders and skills each may
+# open is checked by lib/test-agents.sh.
+
+# ag_problems <text> <expected> -- prints " [...]" for a tools map, and for a
+# permission block whose entries are not the expected ones in their order.
+ag_problems() {
+  printf '%s\n' "$1" | tr -d '\r' | LC_ALL=C awk -v want="$2" '
+    NR == 1 { if ($0 != "---") exit; next }
+    $0 == "---" { exit }
+    /^["\047]?tools["\047]?[ \t]*:/ { tools = 1 }
+    /^["\047]?permission["\047]?[ \t]*:/ { p = 1; if ($0 != "permission:") got = $0; next }
+    p && /^[^ \t]/ { p = 0 }
+    p && /^  [^ \t]/ { sub(/^  /, ""); got = got (got == "" ? "" : ", ") $0 }
+    END {
+      if (tools) printf " [a tools map]"
+      if (got != want) printf " [the permission block holds: %s]", got
+    }'
+}
+AG_CG_WANT='"*": deny, "**": deny, external_directory:, read:, grep: allow, glob: allow, skill:'
+AG_EX_WANT="${AG_CG_WANT}, bash: allow"
+ag_cg() { ag_problems "$1" "$AG_CG_WANT"; }
+ag_ex() { ag_problems "$1" "$AG_EX_WANT"; }
+# ag_last <text> -- the text with its deny-all entry moved to the end of the frontmatter.
+ag_last() {
+  printf '%s\n' "$1" | awk '
+    !moved && $0 == "  \"*\": deny" { moved = 1; next }
+    $0 == "---" && ++marks == 2 { print "  \"*\": deny" }
+    { print }'
+}
+
+for AG in charter-generator:ag_cg explorer:ag_ex; do
+  AG_NAME="${AG%%:*}"
+  AG_CHECK="${AG#*:}"
+  if [ ! -f "${PLUGIN_ROOT}/agents/${AG_NAME}.md" ]; then
+    nope "agents/${AG_NAME}.md is missing"
+    continue
+  fi
+  AG_TEXT="$(cat "${PLUGIN_ROOT}/agents/${AG_NAME}.md")"
+  cc_pin "${AG_NAME}'s permission block refuses every tool and then allows its own, with no tools map" \
+    "${AG_NAME}'s permission block" "$AG_CHECK" "$AG_TEXT"
+  ki_break_it "${AG_NAME}: the old tools map instead of the permission block is refused" "$AG_TEXT" \
+    "$(printf '%s\n' "$AG_TEXT" | awk '$0 == "permission:" { print "tools:"; print "  read: true"; print "  bash: false"; skip = 1; next } skip && /^[^ ]/ { skip = 0 } !skip { print }')" "$AG_CHECK"
+  ki_break_it "${AG_NAME}: a tools map beside the permission block is refused" "$AG_TEXT" \
+    "$(printf '%s\n' "$AG_TEXT" | awk '$0 == "permission:" { print "tools:"; print "  webfetch: true" } { print }')" "$AG_CHECK"
+  ki_break_it "${AG_NAME}: a permission block without its deny-all entry is refused" "$AG_TEXT" \
+    "$(printf '%s\n' "$AG_TEXT" | awk '$0 != "  \"*\": deny"')" "$AG_CHECK"
+  ki_break_it "${AG_NAME}: a deny-all entry that comes last is refused" "$AG_TEXT" "$(ag_last "$AG_TEXT")" "$AG_CHECK"
+  ki_break_it "${AG_NAME}: webfetch in the permission block is refused" "$AG_TEXT" \
+    "$(printf '%s\n' "$AG_TEXT" | awk '{ print } $0 == "  grep: allow" { print "  webfetch: allow" }')" "$AG_CHECK"
+done
 
 printf '\nDocs and metadata\n'
 require_file "README.md"    "README"

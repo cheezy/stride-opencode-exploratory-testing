@@ -10,12 +10,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **A test that works the commands inside the real OpenCode programs** (W3400). `bun test/host/run.ts` installs the extension with its own installer, starts the pinned OpenCode 1 and OpenCode 2 with a scripted model and a pretend app on `127.0.0.1`, and checks the listings, a whole `/explore` in bash and zsh, the explorer's own steps with its report file, and the text the other six commands send. The *Testing* section of `README.md` says what it needs, downloads and leaves out. It is not part of the quick suites.
+- **`lib/test-agents.sh`, a suite for the limits of the two agents** (D573). It reads the front matter of the agent files the way OpenCode does, and fails when one loses its deny-all entry, puts it last, brings back a `tools` map, or allows a tool, a skill, a secret file or a folder that its own text does not need. `lib/test-all.sh` runs it, and `lib/test-all.ps1` does when `bash` and `python3` are there.
+
+### Changed
+
+- **The `explorer` no longer gets a browser or another tool that you add to OpenCode** (D573). Until now it was offered every tool that its file did not switch off, such as one from an MCP server, and used it for rendered pages. Its tools are now `read`, `grep`, `glob`, `bash` and `skill`. A charter that needs a rendered page ends as blocked with `no_observation_surface`, as it already did without a browser, and is one for you or for the main conversation. To give your explorer a browser again, allow that tool in the `permission` block of your installed copy.
 
 ### Fixed
 
+- **OpenCode now holds both agents to the few tools they need** (D573). Their files switched tools on and off by name, and every tool they did not name stayed on. So the read-only `charter-generator` could fetch web pages and, in OpenCode 2, start another agent, and the `explorer` could do the latter too. And `read: true` allowed every file, so both read `.env` without OpenCode's usual question. A text in the project that an agent reads could have asked for that. Each file now has a `permission` block that refuses everything first and then allows what the agent's text uses:
+  - `charter-generator`: `read`, `grep`, `glob`, and `skill` for `chartering` and `heuristics`. `explorer`: the same three, `bash`, and `skill` for its four skills.
+  - `read` refuses names with `.env` in them (but not `.env.example`), `.stride_auth.md`, and `.pem` and `.key` files, in any folder and in other spellings that a Mac's disk takes for the same.
+  - `read`, `grep` and `glob` are refused the folders outside the project, without a question, except for the folders of the agent's own skills and the explorer's scratch directory.
+  - A project's own `opencode.json` that allows these agents everything does not open the limits after a project install, nor in OpenCode 1. In OpenCode 2 after a global install it does, because OpenCode adds its rules last.
+  - What stays open: the explorer's shell can read and change any file that your user can, and `grep` can return a line from a secret file, or all of them, because OpenCode checks the text searched for and not the file. `README.md`, *What the agents can and cannot do*, says what that means and names the other ways past.
+  - The structure and front matter suites now fail on a `tools` map, and `test/host/run.ts` has both agents try what they must not do in the real OpenCode 1 and OpenCode 2.
+
 - **An explorer session no longer stops at a question about its scratch folder** (D572). The explorer kept scratch files in a folder from a bare `mktemp -d`, which is outside the project. OpenCode 1 asks before an agent works in such a folder: with nobody there the session waited, and under `opencode run`, where the answer is always no, it ended and its findings were lost. The explorer now makes the folder in the `opencode` folder of the system's temporary folder, where OpenCode asks nothing, with one command that works in bash and zsh, gives a folder that only its owner can read, takes other users' right to write in the `opencode` folder away, and makes no scratch folder when that `opencode` folder is a link, a file, someone else's or not writable.
   - `README.md` and the explorer's own text said that a refused question makes the session go on without the harness. They now say what each kind of rule does: `deny` refuses one call, and in OpenCode 1 a refused `ask` ends the session.
-  - `lib/test-structure.sh` and `lib/test-structure.ps1` fail when the old wording returns, and `bun test ./test/host` tries the command in both shells. `test/host/run.ts` now works a session with scratch files under `opencode run`, one with a declared probe folder, one that meets a `deny` rule and one whose question is refused.
+  - `lib/test-structure.sh` and `lib/test-structure.ps1` fail when the old wording returns, and `bun test ./test/host` tries the command in both shells. `test/host/run.ts` now works a session with scratch files under `opencode run`, one with a declared probe folder, and two that name a file outside the project.
 
 ## [0.7.0] - 2026-12-23
 

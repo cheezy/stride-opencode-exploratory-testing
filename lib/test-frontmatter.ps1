@@ -4,12 +4,12 @@
 # Asserts the OpenCode frontmatter contract on every discovered file:
 #   - skills/*/SKILL.md   -> name + description
 #   - commands/*.md       -> description         (NOT allowed-tools/argument-hint)
-#   - agents/*.md         -> description + mode + tools
+#   - agents/*.md         -> description + mode + permission (NOT tools)
 #
 # An OpenCode agent derives its name from the filename, so agents are NOT
 # required to carry a `name` key. Commands carry only a description. The parser
 # handles both the inline (`description: text`) and block-scalar
-# (`description: |`) forms, and the `tools:` map form.
+# (`description: |`) forms, and the `permission:` map form.
 #
 # Offline and read-only: it parses frontmatter with native cmdlets only — it
 # never evals or executes file contents, and never depends on jq. Resolves the
@@ -100,11 +100,23 @@ foreach ($f in $cmdFiles) {
 }
 
 Write-Host ''
-Write-Host 'Agents (require: description, mode, tools)'
+Write-Host 'Agents (require: description, mode, permission; no tools)'
 $agentFiles = @(Get-ChildItem -LiteralPath (Join-Path $PluginRoot 'agents') -Filter '*.md' -File -ErrorAction SilentlyContinue)
 if ($agentFiles.Count -eq 0) { Fail 'no agents/*.md files found' }
 foreach ($f in $agentFiles) {
-    Check-Keys $f.FullName "agents/$($f.Name)" @('description','mode','tools')
+    Check-Keys $f.FullName "agents/$($f.Name)" @('description','mode','permission')
+    $hasTools = $false
+    $first = $true
+    foreach ($line in (Get-Content -LiteralPath $f.FullName)) {
+        if ($first) { $first = $false; if ($line -cne '---') { break }; continue }
+        if ($line -ceq '---') { break }
+        if ($line -cmatch '^["'']?tools["'']?[ \t]*:') { $hasTools = $true }
+    }
+    if ($hasTools) {
+        Fail "agents/$($f.Name) — has a tools map; only its permission block may set its limits"
+    } else {
+        Pass "agents/$($f.Name) — has no tools map"
+    }
 }
 
 Write-Host ''

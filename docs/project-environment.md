@@ -95,7 +95,9 @@ key, never the value.
 
 The tools the main loop holds that the explorer subagent does not: a browser on the
 dev server, log tailing, read-only database queries. A visual pass in the main loop
-uses these. The explorer itself observes only through its own tools.
+uses these. The explorer itself observes only through its own tools, `read`, `grep`,
+`glob` and `bash`; OpenCode refuses it every other tool but `skill`, whatever this file
+names.
 
 ### `constraints`
 

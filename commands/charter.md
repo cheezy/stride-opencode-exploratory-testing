@@ -43,7 +43,7 @@ Dispatch the `charter-generator` subagent via an `@charter-generator` mention. P
 - `risk context=<RISK_CONTEXT>` — only when `--risk` was supplied; omit otherwise.
 - `coverage context=<COVERAGE_CONTEXT>` — only when Step 2 produced one; omit otherwise.
 
-The agent has its own read-only codebase access (`read`, `grep`, `glob`) and will sharpen charters against real structure when the target names or points at code; it works from the description alone when no code is available. It runs no Q&A loop — target in, ranked charters out. Do NOT re-implement the charter doctrine here or hand-author charters yourself; the agent owns that.
+The agent has its own read-only codebase access (`read`, `grep`, `glob`; OpenCode refuses it every other tool but `skill`, secret files such as `.env`, and folders outside the project) and will sharpen charters against real structure when the target names or points at code; it works from the description alone when no code is available. It runs no Q&A loop — target in, ranked charters out. Do NOT re-implement the charter doctrine here or hand-author charters yourself; the agent owns that.
 
 ### Step 4: Parse the agent's JSON output
 

@@ -163,7 +163,7 @@ const trace = ({ steps, pending, agents }: Playing) =>
 function told(action: NonNullable<Playing["pending"]>): string {
   if (action.do === "shell") return `shell ${action.command.trim()}`;
   if (action.do === "ask") return `ask ${action.questions.map(({ question }) => question).join(" ")}`;
-  return `${action.do} ${"name" in action ? action.name : action.path}`;
+  return `${action.do} ${"name" in action ? action.name : "url" in action ? action.url : action.path}`;
 }
 
 /** Works one case in a project of its own, and says what was wrong. */

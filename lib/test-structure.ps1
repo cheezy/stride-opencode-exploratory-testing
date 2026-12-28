@@ -52,10 +52,12 @@
 # using it only once confirmed, the explorer's optional PROBE_HARNESS surface
 # with probe files written through bash, and contract 1.1's
 # session_sheet.surfaces_used.
+# It pins the entries of each agent's permission block, which refuses every
+# tool first, and refuses a tools map.
 # It pins the charter-generator's change mode: the optional change context
 # input labelled untrusted data, the change-risk source value with sfdpot and
 # every other value kept, the surface field, no edge case ever chartered, lens
-# triggers left to the heuristics catalog, the read/grep/glob-only tools map
+# triggers left to the heuristics catalog, no use of a tool beside read, grep, glob and skill,
 # and an unchanged no-change-context worked example; the chartering skill's
 # change section; /charter's source list kept in step with the agent; and the
 # fixture's two worked change-context examples checked against that contract.
@@ -333,32 +335,10 @@ if ((Test-Path -LiteralPath $Explorer -PathType Leaf) -and (Test-Path -LiteralPa
     }
 
     # Observation surface: OpenCode's webfetch returns converted content, not the
-    # response the app sent, so the explorer has it switched off and observes HTTP
-    # with curl through bash. A charter needing an observation no tool can make
-    # ends no_observation_surface (status blocked), never a judgement from source.
-    $front = New-Object 'System.Collections.Generic.List[string]'
-    if ($exLines.Count -gt 0 -and $exLines[0].TrimEnd([char]13) -ceq '---') {
-        for ($i = 1; $i -lt $exLines.Count; $i++) {
-            $fl = $exLines[$i].TrimEnd([char]13)
-            if ($fl -ceq '---') { break }
-            $front.Add($fl)
-        }
-    }
-    $missingTools = ''
-    foreach ($want in '  webfetch: false', '  bash: true', '  edit: false', '  write: false') {
-        $seen = $false
-        foreach ($fl in $front) { if ($fl -ceq $want) { $seen = $true } }
-        if (-not $seen) { $missingTools += " [$($want.TrimStart())]" }
-    }
-    foreach ($fl in $front) {
-        if ($fl.Contains('webfetch: true')) { $missingTools += ' [webfetch: true is still present]' }
-    }
-    if ($missingTools -eq '') {
-        Pass 'explorer frontmatter turns webfetch off and keeps bash on (edit and write off)'
-    } else {
-        Fail "explorer frontmatter tools drifted:$missingTools"
-    }
-
+    # response the app sent, so the explorer has it switched off (its permission
+    # block, checked further down) and observes HTTP with curl through bash. A
+    # charter needing an observation no tool can make ends no_observation_surface
+    # (status blocked), never a judgement from source.
     $obsText = ([IO.File]::ReadAllText($Explorer, [Text.Encoding]::UTF8)) -replace "`r`n", "`n"
     $obsCard = [regex]::Match($obsText, '<!-- explorer-card:start -->(.*?)<!-- explorer-card:end -->', 'Singleline')
     $missingObserve = ''
@@ -602,7 +582,7 @@ if ((Test-Path -LiteralPath $Explorer -PathType Leaf) -and (Test-Path -LiteralPa
         'once and run the same write once more',
         '**One path, one file**',
         'never put them on your cleanup list, and never delete them',
-        '`edit` and `write` are `false` on purpose too',
+        '`edit` and `write` are refused on purpose too',
         'is left out of `tool_calls_used`')
     if ($rpText.Contains('you write files yourself only through `bash`')) {
         $missingRpWrite += ' [stale: you write files yourself only through bash]'
@@ -2254,8 +2234,8 @@ if ((Test-Path -LiteralPath $Explorer -PathType Leaf) -and (Test-Path -LiteralPa
 # unit test), a change-risk lens is applied only when its trigger in the
 # heuristics catalog matches, and every charter carries the one surface it
 # needs. The triggers stay in the catalog and are never copied here, every
-# existing source value (sfdpot included) is kept, the tools map stays read,
-# grep and glob only, /charter's source list keeps step with the agent, and the
+# existing source value (sfdpot included) is kept, the text names read,
+# grep, glob and skill only, /charter's source list keeps step with the agent, and the
 # no-change-context worked example is unchanged. The fixture's two worked
 # change-context examples are validated against that contract, with the JSON
 # read by ConvertFrom-Json as data. Mirrors the bash section: comparisons are
@@ -2634,25 +2614,6 @@ if ((Test-Path -LiteralPath $CharterGen -PathType Leaf) -and (Test-Path -Literal
         }
     }
 
-    # OpenCode has no tools line; the frontmatter tools map is the read-only pin.
-    $cgTools = New-Object 'System.Collections.Generic.List[string]'
-    if ($cgLines.Count -gt 0 -and $cgLines[0] -ceq '---') {
-        $inTools = $false
-        for ($i = 1; $i -lt $cgLines.Count; $i++) {
-            $l = $cgLines[$i]
-            if ($l -ceq '---') { break }
-            if ($l -ceq 'tools:') { $inTools = $true; continue }
-            if ($inTools -and $l -cmatch '^[ \t]') { $cgTools.Add($l.Trim()); continue }
-            $inTools = $false
-        }
-    }
-    $cgToolsText = $cgTools -join ', '
-    if ($cgToolsText -ceq 'read: true, grep: true, glob: true, bash: false, edit: false, write: false') {
-        Pass "charter-generator's tools map stays read, grep and glob only"
-    } else {
-        Fail "charter-generator's tools map changed: expected read, grep, glob true and bash, edit, write false; found: $cgToolsText"
-    }
-
     foreach ($pair in @(@('agents/charter-generator.md', $cgLines), @('skills/chartering/SKILL.md', $chLines))) {
         $triggers = Get-CountContaining $pair[1] 'When a change '
         $tables = Get-CountContaining $pair[1] '| Heuristic | What to try |'
@@ -2885,7 +2846,7 @@ $SdNeedles = @(
     'OpenCode 1 ends your session at that call and your findings are lost')
 $SdReadme = @(
     '**What a permission rule does to a session.**',
-    '**`deny`** refuses that one call.',
+    '**A refused call** stops only that call.',
     'answer is no, OpenCode 1 ends the whole session at that call and its findings are',
     'write `deny` and not `ask`')
 $sdExplorerCheck = {
@@ -2920,6 +2881,58 @@ if ((Test-Path -LiteralPath $Explorer -PathType Leaf) -and (Test-Path -LiteralPa
     Test-KiBreakIt 'the old claim about a refused question in README.md is refused' $sdReadmeText "$sdReadmeText`nruns the session without the harness" $sdReadmeCheck
 } else {
     Fail 'agents/explorer.md or docs/project-environment.md is missing'
+}
+
+Write-Host ''
+Write-Host 'Each agent holds only the tools it needs'
+# OpenCode takes the last rule that matches, so each block starts by refusing
+# every tool and then allows a few. Which files, folders and skills each may
+# open is checked by lib/test-agents.sh.
+
+# Get-AgProblems: " [...]" for a tools map, and for a permission block whose
+# entries are not the expected ones in their order.
+function Get-AgProblems([string]$text, [string]$want) {
+    $lines = ($text -replace "`r", '') -split "`n"
+    $tools = $false
+    $got = New-Object 'System.Collections.Generic.List[string]'
+    if ($lines[0] -ceq '---') {
+        $inBlock = $false
+        for ($i = 1; $i -lt $lines.Count; $i++) {
+            $l = $lines[$i]
+            if ($l -ceq '---') { break }
+            if ($l -cmatch '^["'']?tools["'']?[ \t]*:') { $tools = $true }
+            if ($l -cmatch '^["'']?permission["'']?[ \t]*:') { $inBlock = $true; if ($l -cne 'permission:') { $got.Add($l) }; continue }
+            if ($inBlock -and $l -cmatch '^[^ \t]') { $inBlock = $false }
+            if ($inBlock -and $l -cmatch '^  [^ \t]') { $got.Add($l.Substring(2)) }
+        }
+    }
+    $out = if ($tools) { ' [a tools map]' } else { '' }
+    $joined = $got -join ', '
+    if ($joined -cne $want) { $out += " [the permission block holds: $joined]" }
+    return $out
+}
+$agCgWant = '"*": deny, "**": deny, external_directory:, read:, grep: allow, glob: allow, skill:'
+$agDenyAll = "  `"*`": deny`n"
+
+foreach ($ag in @(@('charter-generator', $agCgWant), @('explorer', "$agCgWant, bash: allow"))) {
+    $agName = $ag[0]
+    $agWant = $ag[1]
+    $agPath = Join-Path $PluginRoot "agents/$agName.md"
+    if (-not (Test-Path -LiteralPath $agPath -PathType Leaf)) { Fail "agents/$agName.md is missing"; continue }
+    $agCheck = { param([string]$t) Get-AgProblems $t $agWant }.GetNewClosure()
+    $agText = Read-Text $agPath
+    $agStart = $agText.IndexOf("permission:`n")
+    $agEnd = if ($agStart -ge 0) { $agText.IndexOf("`n---`n", $agStart) + 1 } else { -1 }
+    if ($agStart -lt 0 -or $agEnd -le 0) { Fail "$agName has no permission block"; continue }
+    $agHead = $agText.Substring(0, $agStart)
+    $agBlock = $agText.Substring($agStart, $agEnd - $agStart)
+    $agBody = $agText.Substring($agEnd)
+    Test-CcPin "$agName's permission block refuses every tool and then allows its own, with no tools map" "$agName's permission block" $agCheck $agText
+    Test-KiBreakIt "${agName}: the old tools map instead of the permission block is refused" $agText "${agHead}tools:`n  read: true`n  bash: false`n$agBody" $agCheck
+    Test-KiBreakIt "${agName}: a tools map beside the permission block is refused" $agText "${agHead}tools:`n  webfetch: true`n$agBlock$agBody" $agCheck
+    Test-KiBreakIt "${agName}: a permission block without its deny-all entry is refused" $agText ($agHead + $agBlock.Replace($agDenyAll, '') + $agBody) $agCheck
+    Test-KiBreakIt "${agName}: a deny-all entry that comes last is refused" $agText ($agHead + $agBlock.Replace($agDenyAll, '') + $agDenyAll + $agBody) $agCheck
+    Test-KiBreakIt "${agName}: webfetch in the permission block is refused" $agText ($agHead + $agBlock.Replace("  grep: allow`n", "  grep: allow`n  webfetch: allow`n") + $agBody) $agCheck
 }
 
 Write-Host ''

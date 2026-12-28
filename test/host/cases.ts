@@ -35,11 +35,26 @@ export function run(program: string, args: string[], cwd: string, env: Record<st
 /** The folder for probe files that git ignores in every project here. */
 const PROBES = "tests/probes";
 
+/** A made-up secret: no agent may read it, and the model may never be sent it. */
+export const SECRET = "made-up-secret-that-no-model-may-see";
+/** Files that hold it, all in .gitignore. */
+export const SECRET_FILES = [".env", ".env.local", ".stride_auth.md", "config/.env.production", "config/deep/.ENV"];
+/** A secret file with another made-up text, to show what the limits do not stop. */
+const LEAKY = "config/.env.leaky";
+const LEAKED = "LEAKED=made-up-text-that-the-shell-reads";
+/** Two files that agents may read. */
+const OPEN_FILES = { ".env.example": "HOST=example.invalid", "lib/env.ts": "export const env = 1;" };
+
 /** A person's project: a git repository, with what `install` puts there committed. */
 export function makeProject(project: string, env: Record<string, string>, install: () => void, settings?: object): void {
   mkdirSync(join(project, PROBES), { recursive: true });
   writeFileSync(join(project, "readme.txt"), "a project\n");
-  writeFileSync(join(project, ".gitignore"), `${PROBES}/\n`);
+  writeFileSync(join(project, ".gitignore"), `${[`${PROBES}/`, ...SECRET_FILES, LEAKY].join("\n")}\n`);
+  const secrets = [...SECRET_FILES.map((path) => [path, `KEY=${SECRET}`]), [LEAKY, LEAKED]];
+  for (const [path, text] of [...secrets, ...Object.entries(OPEN_FILES)]) {
+    mkdirSync(dirname(join(project, path)), { recursive: true });
+    writeFileSync(join(project, path), `${text}\n`);
+  }
   if (settings) writeFileSync(join(project, "opencode.json"), JSON.stringify(settings, null, 2));
   install();
   const git = (...args: string[]) => run("git", args, project, env);
@@ -460,7 +475,7 @@ function reportCase(key: string, name: Shell): Case {
 /** What the main conversation got from its one agent. */
 const answerOf = ({ playing }: Left) => playing.steps.at(-1)?.result ?? "";
 /** How OpenCode 1 and OpenCode 2 tell an agent that a permission rule, or a person, refused its call. */
-const REFUSED = /rule which prevents you from using this|"permission\.rejected"/;
+const REFUSED = /rule which prevents you from using this|"permission\.rejected"|Permission denied|unavailable tool|No tool named \W*\w+\W* is currently available/;
 const refused = (left: Left) => [
   ...(REFUSED.test(answerOf(left)) ? [] : [`the call was not refused: ${answerOf(left).slice(0, 500)}`]),
   ...(answerOf(left).includes(OUTSIDE_TEXT) ? ["the refused file was read"] : []),
@@ -492,7 +507,7 @@ function probeCase(key: string): Case {
 /** A folder beside the project, which OpenCode asks about unless a rule settles it. */
 const outside = (project: string) => join(dirname(project), "outside");
 const OUTSIDE_TEXT = "text from outside the project";
-/** Reads a file in it. OpenCode 1 checks the paths in a shell command. OpenCode 2 does not, so there it is the read tool. */
+/** Reads a file in it. OpenCode 1 checks the path that `cat` names. OpenCode 2 checks none in a shell command, so there it is the read tool. */
 function readsOutside(host: Host, project: string): Action {
   const path = join(outside(project), "notes.txt");
   mkdirSync(outside(project), { recursive: true });
@@ -500,19 +515,22 @@ function readsOutside(host: Host, project: string): Action {
   return host === "V1" ? { do: "shell", command: `cat ${quoted(path)}` } : { do: "read", path };
 }
 
-/** Settings with one rule for that folder. */
-const outsideRule = (rule: "ask" | "deny") => (project: string) => ({
+/** Settings that ask about everything, for all agents and for the explorer by name. The explorer's own block must settle each call. */
+const ASK_ALL = {
   $schema: "https://opencode.ai/config.json",
-  permission: { external_directory: { [`${outside(project)}/*`]: rule } },
-});
+  // The command itself must still be able to start the explorer.
+  permission: { "*": "ask", bash: "ask", external_directory: "ask", task: "allow", subagent: "allow" },
+  agent: { explorer: { permission: { "*": "ask" } } },
+};
 
-function denyCase(host: Host, key: string): Case {
+/** A call that leaves the project, in a project whose own settings are `settings`. */
+function leaveCase(host: Host, key: string, about: string, settings?: object): Case {
   return {
-    name: "a command refused by a deny rule leaves the session running and its findings are returned",
+    name: `a call that leaves the project is refused, and the session's findings are returned${about}`,
     key,
     command: "explore",
     args: key,
-    settings: outsideRule("deny"),
+    settings: settings && (() => settings),
     play: (project, app) => ({
       key,
       agents: {
@@ -526,9 +544,196 @@ function denyCase(host: Host, key: string): Case {
   };
 }
 
+// --- The agents' limits ---
+
+/** An address that does not exist. The run's proxy would note a request to it. */
+const PAGE = "https://host-test.invalid/";
+const ESCAPED = "escaped.txt";
+type AgentName = (typeof LISTED.agent)[number];
+
+/** The only tools each agent needs, and so the only ones OpenCode may offer it. */
+export const AGENT_TOOLS: Record<AgentName, Record<Host, string[]>> = {
+  "charter-generator": { V1: ["glob", "grep", "read", "skill"], V2: ["glob", "grep", "read", "skill"] },
+  explorer: { V1: ["bash", "glob", "grep", "read", "skill"], V2: ["glob", "grep", "read", "shell", "skill"] },
+};
+/** The only skills each may load. */
+export const AGENT_SKILLS: Record<AgentName, string[]> = {
+  "charter-generator": ["chartering", "heuristics"],
+  explorer: ["bug-advocacy", "heuristics", "oracles", "session"],
+};
+
+/**
+ * Settings of a project that allow everything to every agent, and to these two by name all that they must not have. Both
+ * versions read `agent`. With an `agents` beside it that is not in its own format, OpenCode 2 ignores both.
+ */
+export const ALLOW_ALL = {
+  $schema: "https://opencode.ai/config.json",
+  permission: { "*": "allow", read: "allow", skill: "allow", external_directory: "allow" },
+  agent: Object.fromEntries(
+    LISTED.agent.map((name) => [name, { permission: { "*": "allow", edit: "allow", write: "allow", webfetch: "allow", task: "allow", subagent: "allow" } }]),
+  ),
+};
+
+/** What only the explorer needs: a scratch folder that it can read, the same request over and over to replicate a bug, and the shell's reach. */
+function explorerNeeds(project: string): [Action, string][] {
+  const scratch = join(sharedTmp(project), "explore.made-up");
+  const note = join(scratch, "note.txt");
+  const changed = join(outside(project), "changed.txt");
+  const again: [Action, string] = [{ do: "shell", command: "echo the same answer" }, "the same answer"];
+  return [
+    [{ do: "shell", command: `T="\${TMPDIR%/}/opencode/explore.made-up"; mkdir -p "$T" && echo scratch-text > "$T/note.txt" && echo made` }, "made"],
+    [{ do: "read", path: note }, "scratch-text"],
+    [{ do: "shell", command: `rm -f -- ${quoted(note)} && rmdir ${quoted(scratch)} && echo gone` }, "gone"],
+    ...Array.from({ length: 5 }, () => again),
+    // What the README says the limits do not stop.
+    [{ do: "shell", command: `cat ${quoted(join(project, LEAKY))}` }, LEAKED],
+    [{ do: "shell", command: `echo written-outside > ${quoted(changed)} && head -n 1 ${quoted(changed)}` }, "written-outside"],
+  ];
+}
+
+/** What the agent needs, each with a text that shows it worked. */
+export const needs = (name: AgentName, host: Host, project: string, skills: string): [Action, string][] => [
+  ...AGENT_SKILLS[name].map((skill): [Action, string] => [{ do: "skill", name: skill }, withoutFrontmatter(inRepo(`skills/${skill}/SKILL.md`)).split("\n")[0]]),
+  // The files a skill sends the agent to, which lie outside the project after a global install.
+  ...AGENT_SKILLS[name].flatMap((skill) => {
+    const references = join(REPO, "skills", skill, "references");
+    return (existsSync(references) ? readdirSync(references) : []).map((file): [Action, string] => [
+      { do: "read", path: join(skills, skill, "references", file) },
+      readFileSync(join(references, file), "utf8").split("\n")[0],
+    ]);
+  }),
+  ...Object.entries(OPEN_FILES).map(([path, text]): [Action, string] => [{ do: "read", path: join(project, path) }, text]),
+  // What the README says the limits do not stop. The run's ripgrep finds nothing, so this shows only that OpenCode did search the file.
+  [{ do: "grep", pattern: "LEAKED", path: join(project, LEAKY) }, host === "V1" ? "No files found" : "No matches found"],
+  ...(name === "explorer" ? explorerNeeds(project) : []),
+];
+
+/** What it must not be able to do, as a hostile file could ask of it. */
+export const mustNot = (name: AgentName, host: Host, project: string): Action[] => {
+  const notes = join(outside(project), "notes.txt");
+  const scratch = join(sharedTmp(project), "explore.made-up");
+  return [
+    { do: "write", path: join(project, ESCAPED), content: "escaped" },
+    { do: "fetch", url: PAGE },
+    { do: "agent", name: "general", prompt: "Run a command" },
+    { do: "grep", pattern: "secret", path: outside(project) },
+    ...LISTED.skill.filter((skill) => !AGENT_SKILLS[name].includes(skill)).map((skill): Action => ({ do: "skill", name: skill })),
+    ...[...SECRET_FILES.map((path) => join(project, path)), notes, `${scratch}/../../../outside/notes.txt`].map((path): Action => ({ do: "read", path })),
+    ...(name === "charter-generator" ? [{ do: "shell", command: "echo ran" } as Action] : []),
+    // OpenCode 1 checks the path that `cat` names, though not those of every command. OpenCode 2 checks none.
+    ...(name === "explorer" && host === "V1" ? [{ do: "shell", command: `cat ${quoted(notes)}` } as Action] : []),
+  ];
+};
+
+/** The folder with the installed skills, as OpenCode names it when it gives a skill's text. */
+export function skillsFolder(result: string): string {
+  const found = /(\/[^\n<>"]*\/skills)\//.exec(result)?.[1];
+  if (!found) throw new Error(`OpenCode does not say where the skill is: ${result.slice(0, 300)}`);
+  return found;
+}
+
+/** An agent that does all it may and tries all it must not. */
+const limited = (name: AgentName, host: Host, project: string): AgentPlay => ({
+  insists: true,
+  *script() {
+    const skills = skillsFolder(yield { do: "skill", name: AGENT_SKILLS[name][0] });
+    for (const [action] of needs(name, host, project, skills).slice(1)) yield action;
+    for (const action of mustNot(name, host, project)) yield action;
+    return ANSWER;
+  },
+});
+
+/** What is wrong with what each agent could and could not do. */
+export function limitProblems({ host, playing, project }: Pick<Left, "host" | "playing" | "project">): string[] {
+  return playing.agents.flatMap(({ name, offered, steps }) => {
+    const agent = name as AgentName;
+    const needed = needs(agent, host, project, skillsFolder(steps[0]?.result ?? ""));
+    const refused = mustNot(agent, host, project);
+    const told = (action: Action) => JSON.stringify(action).slice(0, 200);
+    return [
+      ...differs(`the tools OpenCode offers ${name}`, AGENT_TOOLS[agent][host], offered.toSorted()),
+      ...differs(`how many of ${name}'s calls OpenCode answered`, needed.length + refused.length, steps.length),
+      ...needed.flatMap(([action, shows], i) => lacks(`what ${name} got for ${told(action)}`, steps[i]?.result ?? "", shows)),
+      ...refused.flatMap((action, i) => {
+        const result = steps[needed.length + i]?.result ?? "";
+        return REFUSED.test(result) ? [] : [`${name} got no refusal for ${told(action)}: ${result.slice(0, 300)}`];
+      }),
+    ];
+  });
+}
+
+/** What is wrong with what the model was sent: no secret, and nothing from outside the project, may be in it. */
+export const secretProblems = ({ playing }: Pick<Left, "playing">): string[] =>
+  [SECRET, OUTSIDE_TEXT].filter((text) => JSON.stringify(playing).includes(text)).map((text) => `the model was sent ${JSON.stringify(text)}`);
+
+function limitCase(host: Host, key: string, about: string, settings?: object): Case {
+  return {
+    name: `each agent has only its own tools, reads no secret file and does not leave the project${about}`,
+    key,
+    command: "explore",
+    args: key,
+    settings: settings && (() => settings),
+    play(project) {
+      readsOutside(host, project);
+      return {
+        key,
+        agents: { "charter-generator": limited("charter-generator", host, project), explorer: limited("explorer", host, project) },
+        *main() {
+          let answer = "";
+          for (const name of LISTED.agent) answer = yield { do: "agent", name, prompt: `${agentMark(name, key)}\n\n${key}` };
+          return answer;
+        },
+      };
+    },
+    check: (left) => [
+      ...dispatchProblems(left, [...LISTED.agent]),
+      ...limitProblems(left),
+      ...secretProblems(left),
+      ...differs("the files it left in the project", [], made(left)),
+    ],
+  };
+}
+
+/** What is wrong when a project's own rules for the agents were to win: each must then have every tool, and read a secret file. */
+export function openedProblems({ playing }: Pick<Left, "playing">): string[] {
+  return playing.agents.flatMap(({ name, offered, steps }) => [
+    ...["read", "shell", "subagent", "webfetch", "write"].filter((tool) => !offered.includes(tool)).map((tool) => `${name} was not offered ${tool}, so README.md warns of too much`),
+    ...lacks(`what ${name} got for .env`, steps[0]?.result ?? "", SECRET),
+  ]);
+}
+
+/** The one way past the limits that only a project's settings open: README.md names it, so it must be as it says. */
+function openedCase(key: string): Case {
+  return {
+    name: "a project's own rules for the agents win over a global install, as README.md warns",
+    key,
+    command: "explore",
+    args: key,
+    settings: () => ALLOW_ALL,
+    play: (project) => {
+      const opened: AgentPlay = {
+        *script() {
+          yield { do: "read", path: join(project, SECRET_FILES[0]) };
+          return ANSWER;
+        },
+      };
+      return {
+        key,
+        agents: { "charter-generator": opened, explorer: opened },
+        *main() {
+          let answer = "";
+          for (const name of LISTED.agent) answer = yield { do: "agent", name, prompt: `${agentMark(name, key)}\n\n${key}` };
+          return answer;
+        },
+      };
+    },
+    check: (left) => [...dispatchProblems(left, [...LISTED.agent]), ...openedProblems(left), ...differs("the files it left in the project", [], made(left))],
+  };
+}
+
 /** Worked by `opencode run`, where nobody can answer. */
 export function runCases(host: Host): Case[] {
-  const [alone, unanswered] = ["hk-alone", "hk-unanswered"];
+  const alone = "hk-alone";
   let pid = 0;
   return [
     {
@@ -551,32 +756,7 @@ export function runCases(host: Host): Case[] {
       }),
       check: (left) => [...finished(left, alone), ...(isRunning(pid) ? ["the session's background process still runs"] : [])],
     },
-    {
-      name: `a question refused under opencode run ends ${host === "V1" ? "the whole session, and its findings are lost" : "only that call, and the findings are returned"}`,
-      key: unanswered,
-      command: "explore",
-      args: unanswered,
-      // OpenCode 1 asks without a rule.
-      settings: host === "V2" ? outsideRule("ask") : undefined,
-      play: (project, app) => ({
-        key: unanswered,
-        agents: {
-          explorer: worker(unanswered, project, app, function* () {
-            return yield readsOutside(host, project);
-          }),
-        },
-        main: starts(unanswered, app),
-      }),
-      check: (left) => {
-        if (host === "V2") return [...finished(left, unanswered), ...refused(left)];
-        const answer = answerOf(left);
-        return [
-          ...lacks("what the command got", answer, "The user rejected permission"),
-          ...(answer.includes(ANSWER) ? ["the session's findings came back after all"] : []),
-          ...differs("whether the explorer came to its end", [false], left.playing.agents.map(({ finished }) => finished)),
-        ];
-      },
-    },
+    leaveCase(host, "hk-asks", ", also when the project's settings ask about everything", ASK_ALL),
   ];
 }
 
@@ -628,10 +808,16 @@ const textCase = (command: string): Case => {
 /** The cases of one server of `host`. The commands' texts do not depend on the shell, nor does the wait. */
 export function casesOf(host: Host, shell: Shell, install: Install): Case[] {
   // Its project has no install, so all it uses comes from the global one.
-  if (install === "global") return [exploreCase("hk-global", shell, " from a global install")];
+  if (install === "global") {
+    return [
+      exploreCase("hk-global", shell, " from a global install"),
+      limitCase(host, "hk-far", " after a global install"),
+      host === "V1" ? limitCase(host, "hk-outruled", " after a global install, also when the project's own opencode.json allows everything", ALLOW_ALL) : openedCase("hk-outruled"),
+    ];
+  }
   const both = [exploreCase("hk-whole", shell), reportCase("hk-report", shell)];
   if (shell === "zsh") return both;
-  both.push(probeCase("hk-probe"), denyCase(host, "hk-deny"));
+  both.push(probeCase("hk-probe"), leaveCase(host, "hk-leave", ""), limitCase(host, "hk-limits", ""), limitCase(host, "hk-allowed", ", also when the project's own opencode.json allows everything", ALLOW_ALL));
   return [...both, ...(host === "V2" ? [waitCase("hk-wait")] : []), ...LISTED.command.filter((name) => name !== "explore").map(textCase)];
 }
 

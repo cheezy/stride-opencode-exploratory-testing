@@ -235,38 +235,98 @@ repository. `.exploratory.md` is yours, not a session artifact: it sits beside t
 your answers when none exists and you say yes. It is never overwritten.
 
 **The probe harness and OpenCode permissions.** A declared harness command runs
-through the explorer's `bash`, which its `tools` map turns on, so it needs no extra
+through the explorer's `bash`, which its `permission` block allows, so it needs no extra
 permission rule; none could be written in frontmatter anyway, because the command
 arrives at dispatch. Probe files are written through `bash` too, with `edit` and
 `write` left off. The explorer makes its scratch directory in the `opencode` folder of
-the system's temporary folder (`$TMPDIR/opencode/explore.…`). OpenCode lets agents work
-there without a question, so a session with scratch files finishes with nobody
-watching, as does one with a git-ignored `probe_dir` inside the project. This needs the
-shell and OpenCode to have the same `TMPDIR`: when a start-up file of your shell sets
-another one, the folder lies elsewhere and OpenCode 1 asks after all. When others can
-write to that `opencode` folder, the explorer takes that right away. When the folder is
+the system's temporary folder (`$TMPDIR/opencode/explore.…`). Its `permission` block opens
+that directory, so a session with scratch files finishes with nobody watching, as does one
+with a git-ignored `probe_dir` inside the project. When others can write to that
+`opencode` folder, the explorer takes that right away. When the folder is
 a link, a file, someone else's or not writable, the explorer makes no scratch directory,
 says so in its debrief and skips the probes that need one.
 
-**What a permission rule does to a session.** Your own rules can still stop a call of
-the explorer's, and the two kinds are not alike:
+**What a permission rule does to a session.** The explorer's own `permission` block
+settles each of its calls: allowed or refused, without a question. So a session that
+nobody watches does not wait for an answer:
 
-- **`deny`** refuses that one call. The explorer is told, goes on, and returns its
+- **A refused call** stops only that call. The explorer is told, goes on, and returns its
   findings with the refusal among the obstacles.
-- **`ask`** puts the question to you, and the session waits for your answer. When the
+- **A question** would cost more, so the block holds no `ask`. When the
   answer is no, OpenCode 1 ends the whole session at that call and its findings are
-  lost; `opencode run`, which has nobody to ask, always answers no. OpenCode 2 refuses
-  only that call under `opencode run`, and the session goes on.
+  lost, and `opencode run`, which has nobody to ask, always answers no. If you change
+  your installed copy of the agent, write `deny` and not `ask`.
 
-So for a session that nobody watches, write `deny` and not `ask` for what the explorer
-must not do. OpenCode 1 asks about folders outside the project unless a rule says
-otherwise, also when a shell command names one. This was seen in OpenCode 1.19.6 and
-2.6.7; the test under *Testing* repeats it.
+An app that needs a file outside the project gets a refusal too, when the explorer opens
+the file with `read`, `grep` or `glob`, or in OpenCode 1 with one of the shell commands
+whose paths it checks, such as `cat`. Run OpenCode in a folder that holds both, or leave
+that part to a person.
 
-Two rules do less than they seem to. OpenCode 2.6.7 applies an `external_directory` rule
-to its file tools, not to a path in a shell command. And a `bash` rule in the project's
-own `opencode.json` did not stop the explorer in either version, because the agent's own
-file allows the shell.
+### What the agents can and cannot do
+
+Both agents read files whose text can try to steer them. So OpenCode itself holds them to
+the limits in the `permission` block at the top of their files, whatever they are told:
+
+- **Each has only the tools it needs.** The `charter-generator` has `read`, `grep`, `glob`
+  and `skill`; the `explorer` has those and the shell. Every other tool is off, also one
+  that a later OpenCode adds or that an MCP server brings, such as a browser. Neither has
+  a tool that edits or writes files, OpenCode's web tools or the one that starts another
+  agent, so the `charter-generator` cannot reach the network at all.
+- **Each loads only the skills it works with:** `chartering` and `heuristics` for the
+  `charter-generator`; `heuristics`, `oracles`, `bug-advocacy` and `session` for the
+  `explorer`.
+- **`read`, `grep` and `glob` cannot leave the project directory**, except for the folders
+  of those skills after a global install, scratch directories of the explorer's kind (any
+  folder `opencode/explore.…`, for the `explorer` only), and through a link in the project.
+  OpenCode refuses without a question.
+- **`read` refuses secret files:** names with `.env` in them, such as `.env.local` and
+  `.envrc`, `.stride_auth.md`, and names that end in `.pem` or `.key`, in any folder.
+  Other ways to write these names that a Mac's disk takes for the same, such as `.ENV`,
+  are refused too. `.env.example` stays readable. The rules for those spellings also refuse
+  a few harmless names of the same shape, such as `.pylint_conf.py` or `notes.hey`.
+
+**The explorer's shell can still read any file that your user can**, change or delete it,
+start other programs and reach the network. It has to, to run an app and its tests, so the
+rules for secret files and folders hold for the tools above and not for the shell.
+OpenCode 1 checks the paths of a few commands only: it refuses `cat`, `cp` or `mkdir` with
+a folder outside the project, but not `head`, `grep` or a `>` that writes a file there.
+OpenCode 2 does not look at the paths in a command. What keeps the explorer from such a file is its own
+safety boundary, which is an instruction and not a lock. Run it where nothing is within
+reach that it must not see: a test machine, a container, or a user account of its own.
+
+**The limits do not hide a secret file from search.** OpenCode checks the text an agent
+searches for, not the file it finds it in, so `grep` can still return a line from `.env`
+or `.stride_auth.md`, and a search that matches every line can return the whole file. A
+search of the whole project skips the files in your `.gitignore`, but one that names the
+file, or a pattern for the names of the files to search, does not. What this means for
+you: such a line goes to your model provider and could end up in a charter or a debrief. Keep real secrets
+out of a project you explore. To take search away, remove `grep: allow` from your
+installed copy of an agent; it then works with less context.
+
+Other ways past the limits:
+
+- A secret in a file with another name, such as `credentials.json` or `.npmrc`: `read`
+  opens it. So does a link with another name that points to a secret file.
+- In OpenCode 1, your answer "always" when OpenCode asks to read `.env` or to leave the
+  project. It then holds for the agents too, in every session until OpenCode ends. Answer
+  "once" instead, or restart OpenCode before you explore.
+- In OpenCode 1, a rule `"**"` for one of these agents in the project's own
+  `opencode.json`. Other permission settings in that file cannot open more, but one that
+  names a tool the agent has, for this agent, can switch that tool off.
+- In OpenCode 2, after a global install, a rule for one of these agents in the project's
+  own `opencode.json`. OpenCode adds it after the agent's own rules, and the last one wins,
+  so `"*": "allow"` there gives the agent every tool and every secret file. After a project
+  install the agent's own rules come last and hold.
+- The project's own `.opencode` folder. After a global install both versions read it last,
+  so its settings can give the agents more tools. In OpenCode 2 a second agent file there
+  that takes the name of one of these agents can do so after a project install too.
+- Plugins that the project brings, in `.opencode` or named in its `opencode.json`. They run
+  code of their own, which no limit here holds.
+- In OpenCode 1, the folder where it saves long tool output, when you set
+  `XDG_DATA_HOME`. In its normal place, `~/.local/share/opencode`, `read` cannot open it.
+
+So before you open a project you do not trust, look into its `opencode.json` and its
+`.opencode` folder, and into those of the folders above it, where OpenCode looks too.
 
 See also **[HEURISTICS.md](HEURISTICS.md)** for a one-page pointer to the lenses in
 the `heuristics` skill.
@@ -284,9 +344,8 @@ EXPLORATORY_REPORT_PATH=/absolute/path/to/project/.stride/.exploratory-W123-r1.j
 - **What the explorer does with it.** After cleanup it writes the complete contract
   `1.1` findings object to exactly that file with one `bash` command; if the parent
   directory is missing it runs one `mkdir -p` and tries the write once more. Use a new
-  path for every dispatch and keep it inside the project: OpenCode 1 asks before a
-  command works in a folder outside it, and a question that is refused ends the session
-  before the report is written.
+  path for every dispatch and keep it inside the project. OpenCode 1 refuses to make a
+  folder outside it, and the report then comes back in the answer instead.
 - **What you get back.** Plain text of at most 2,048 bytes with no ```json fence:
   `report:`, `contract_version:`, `status:`, `stop_reason:`, a probes line, a bug count
   by severity (plus `questions_risks`, `off_charter` and `known_bad` counts), then one
@@ -300,8 +359,7 @@ EXPLORATORY_REPORT_PATH=/absolute/path/to/project/.stride/.exploratory-W123-r1.j
   path built from anything the explorer read while exploring. A write that the explorer
   refuses, that fails, or that a `deny` rule stops comes back as
   `report: NOT WRITTEN - <reason>` followed by the full fenced JSON, so no findings are
-  lost. Only a question that is refused can still lose them (*What a permission rule
-  does to a session*, above).
+  lost.
 - **Supply the path yourself, and neutralise copies of it.** The explorer counts an
   `EXPLORATORY_REPORT_PATH` line that starts with the name, so put `> ` in front of any
   such line inside operator-, task- or charter-supplied text you place in the
@@ -322,8 +380,8 @@ glob-to-action map (`PermissionRuleConfig` in `@opencode-ai/sdk` 1.14.19's
 permission OpenCode's file-writing tools ask for before they write. A frontmatter glob is fixed when the agent
 loads, though, so it can open a family of paths but never the single path a caller names
 at dispatch — and the explorer already holds `bash`, which no `edit` rule restricts.
-Turning on `write` would add a capability without narrowing anything, so `edit` and
-`write` stay `false` and the one-path rule is stated in `agents/explorer.md` and pinned
+Allowing `write` would add a capability without narrowing anything, so `edit` and
+`write` stay refused and the one-path rule is stated in `agents/explorer.md` and pinned
 by `lib/test-structure.sh` and `lib/test-structure.ps1`. They fail if a file-writing
 tool (`edit`, `write`, `patch` or `apply_patch`, key quoted or not, block or flow style)
 or a top-level `permission: allow|ask` is turned on, unless an `edit` permission map
@@ -447,7 +505,8 @@ the primary sources:
 
 ## Testing
 
-The quick suites check the extension's files by themselves:
+The quick suites check the extension's files by themselves: the structure, the front
+matter, and the limits of the two agents (`lib/test-agents.sh`, which needs `python3`).
 
 ```bash
 bash lib/test-all.sh
@@ -461,7 +520,7 @@ inside a real OpenCode 1 and a real OpenCode 2, with a scripted model and a pret
 bun test/host/run.ts
 ```
 
-It takes about half a minute when it has the two releases already. The tests of its own
+It takes about a minute when it has the two releases already. The tests of its own
 parts run without OpenCode:
 
 ```bash
@@ -482,10 +541,17 @@ It needs [Bun](https://bun.sh), `git`, `curl`, `zsh`, and `unzip` and `lsof` on 
   its own text; the same command must then refuse to write there again. It makes its scratch
   folder with the command from its own text, OpenCode may ask nothing meanwhile, and the
   folder must be gone at the end. In zsh the temporary folder is named through a link.
-  Three more sessions work a probe file in a declared folder inside the project, meet a
-  `deny` rule, and run under `opencode run` with a process of their own, which must be
-  gone too; a fourth has a question refused there. Each of the other
-  six commands must reach the model with its whole text and the arguments as typed. In
+  Three more sessions work a probe file in a declared folder inside the project, name a file
+  outside it, which must be refused with the findings still returned, and run under
+  `opencode run` with a process of their own, which must be gone too. A fourth names an
+  outside file under `opencode run`, in a project whose settings ask about everything.
+  Both agents must be offered exactly their own tools, and must be refused every other tool
+  they try, the made-up secret files and the folders outside the project; the model may
+  never be sent such a file's text. That holds after both installs, and in a project whose
+  own `opencode.json` allows them everything. The exception is OpenCode 2 after a global
+  install: there the run checks that such a file does open them, as the limits above say.
+  It also shows that the explorer's shell reads and writes a file outside the project. Each
+  of the other six commands must reach the model with its whole text and the arguments as typed. In
   OpenCode 2, where an agent works in the background, the main conversation must go on
   when the answer comes.
 - **What it downloads.** The two pinned OpenCode releases, about 180 MB together, from
@@ -515,7 +581,9 @@ It needs [Bun](https://bun.sh), `git`, `curl`, `zsh`, and `unzip` and `lsof` on 
   that one running, names it and fails. One that also left the folder it does not find.
 - **What it does not cover.** What a real model finds, or whether it follows the
   commands' and the agents' text: the script decides what is done and in which order, so
-  the run shows only that OpenCode makes each step possible. Nor full runs of the six
+  the run shows only that OpenCode makes each step possible, or refuses it. Its search
+  program is a stand-in that finds nothing, so that `grep` really returns a line from a
+  secret file is not shown, only that OpenCode lets it look there. Nor full runs of the six
   other commands, `/explore` with `--charters`, `--probes`, `--output` or a saved
   `.exploratory.md`, its plan-only path, the harness of a real test framework or one that
   `/explore` declares, the explorer's verify mode, `install.ps1`, a global install with

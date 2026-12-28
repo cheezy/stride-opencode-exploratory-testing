@@ -9,6 +9,8 @@ export type Action =
   | { do: "shell"; command: string }
   | { do: "write"; path: string; content: string }
   | { do: "read"; path: string }
+  | { do: "grep"; pattern: string; path: string }
+  | { do: "fetch"; url: string }
   | { do: "skill"; name: string }
   | { do: "agent"; name: string; prompt: string }
   /** One round of questions. */
@@ -36,6 +38,8 @@ export interface Play {
 export interface AgentPlay {
   /** `system` is the agent's own text as OpenCode sent it to the model. */
   script(prompt: string, system: string): Script;
+  /** True for a model that also calls tools OpenCode does not offer it, as one that a file has steered may. */
+  insists?: true;
   /** Holds the agent's first request back while it is true. */
   holds?(playing: Playing): boolean;
 }
@@ -52,6 +56,8 @@ export interface AgentRun {
   name: string;
   system: string;
   prompt: string;
+  /** The names of the tools it may call. */
+  offered: string[];
   steps: Done[];
   finished: boolean;
   /** How many of the agents before it had their answer when it started. */
@@ -91,6 +97,10 @@ export function toolCall(host: Host, action: Action): { tool: string; args: obje
       return { tool: "write", args: { [v1 ? "filePath" : "path"]: action.path, content: action.content } };
     case "read":
       return { tool: "read", args: { [v1 ? "filePath" : "path"]: action.path } };
+    case "grep":
+      return { tool: "grep", args: { pattern: action.pattern, path: action.path } };
+    case "fetch":
+      return { tool: "webfetch", args: { url: action.url, format: "text" } };
     case "skill":
       return { tool: "skill", args: { [v1 ? "name" : "id"]: action.name } };
     case "agent": {
@@ -168,6 +178,7 @@ class Follower {
   constructor(
     private readonly host: Host,
     private readonly script: Script,
+    private readonly insists = false,
   ) {
     this.take(script.next());
   }
@@ -187,7 +198,7 @@ class Follower {
     }
     if (!this.pending) return say(this.end);
     const made = toolCall(this.host, this.pending);
-    if (!offered.includes(made.tool)) throw new Error(`OpenCode offers no tool "${made.tool}"; it offers: ${offered.join(", ")}`);
+    if (!this.insists && !offered.includes(made.tool)) throw new Error(`OpenCode offers no tool "${made.tool}"; it offers: ${offered.join(", ")}`);
     return call(made, this.steps.length);
   }
 
@@ -227,15 +238,15 @@ class Conversation {
 
   /** An agent's request. One with no results yet is a new start. */
   async agent(name: string, messages: Message[], offered: string[]): Promise<Response> {
-    const { script, holds } = this.play.agents![name];
+    const { script, holds, insists } = this.play.agents![name];
     const { agents } = this.state;
     const prompt = textsOf(messages, "user");
     if (!messages.some(({ role }) => role === "tool")) {
-      const started: AgentRun = { name, system: textsOf(messages, "system"), prompt, steps: [], finished: false, after: agents.filter(({ finished }) => finished).length };
+      const started: AgentRun = { name, system: textsOf(messages, "system"), prompt, offered, steps: [], finished: false, after: agents.filter(({ finished }) => finished).length };
       agents.push(started);
       while (holds?.(this.state) && !this.state.finished && !this.stopped) await Bun.sleep(30);
       try {
-        this.agents.set(started, new Follower(this.host, script(prompt, started.system)));
+        this.agents.set(started, new Follower(this.host, script(prompt, started.system), insists));
       } catch (error) {
         return this.fail(`${name}: ${(error as Error).message}`);
       }
