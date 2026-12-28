@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { SEEN, type AppServer } from "./app-server";
+import type { Typed } from "./drive";
 import { agentMark, type Action, type AgentPlay, type Play, type Playing, type Question, type Script } from "./model-server";
 import type { Host } from "./setup";
 
@@ -124,10 +125,16 @@ function* ask(...questions: Question[]): Generator<Action, void, string> {
   }
 }
 
-/** Launches an agent and gives the JSON it answered in a fence. */
-function* agentJson(name: string, key: string, text: string): Generator<Action, any, string> {
+/** Why the pretend model refuses the agent that a case lets fail. */
+const MODEL_ERROR = "host-test-model-error";
+/** An agent that ended with an error: V1 gives the error as the call's result, V2 in the later message. */
+const ENDED_IN_ERROR = new RegExp(`<background-result [^>]*state="error"|${MODEL_ERROR}`);
+
+/** Launches an agent and gives the JSON it answered in a fence; nothing when it ended with an error and `mayFail` is set. */
+function* agentJson(name: string, key: string, text: string, mayFail = false): Generator<Action, any, string> {
   const result = yield { do: "agent", name, prompt: `${agentMark(name, key)}\n\n${text}` };
   const json = /```json\n([\s\S]*?)\n```/.exec(result)?.[1];
+  if (!json && mayFail && ENDED_IN_ERROR.test(result)) return undefined;
   if (!json) throw new Error(`${name} did not answer with its JSON block: ${result.slice(0, 500)}`);
   return JSON.parse(json);
 }
@@ -140,10 +147,6 @@ const CHARTERS = ["codes", "receipts", "refunds"].map((name, i) => ({
   rank: i + 1,
   charter: `Explore ${name} at the checkout with odd input to discover where totals go wrong`,
 }));
-/** Two sessions of about 90 minutes. */
-const TIMEBOX = 180;
-const FUNDED = CHARTERS.slice(0, 2);
-const [DEFERRED] = CHARTERS.slice(2);
 const PARKED = "The checkout page names no currency";
 /** What each session finds. The debrief must put the second one's first. */
 const BUGS = [
@@ -152,19 +155,40 @@ const BUGS = [
 ];
 
 const EXAMPLE = JSON.parse(inRepo("fixtures/example-explorer-output.json"));
+/** One `/explore`: its timebox pays for `funded` sessions, and the one at `fails`, if any, ends with an error. */
+interface Run {
+  funded: number;
+  fails?: number;
+}
+const TWO: Run = { funded: 2 };
+/** About 90 minutes a session. */
+const timeboxOf = ({ funded }: Run) => funded * 90;
+/** The places, in the ranked list, of the charters whose session gives findings. */
+const answeredOf = ({ funded, fails }: Run) => CHARTERS.map((_, i) => i).filter((i) => i < funded && i !== fails);
+
 const findings = (charter: string, i: number) => ({ ...EXAMPLE, charter, bugs: [{ ...EXAMPLE.bugs[0], ...BUGS[i] }], off_charter: i === 1 ? [PARKED] : [] });
 
 const requestOf = (key: string, name: string) => `/checkout?case=${key}&by=${name}&code=`;
 
+const TYPED = "How long will this take?";
+/**
+ * True until the model was asked again, so it has to wait for each agent. OpenCode 1 waits for the agent's call itself.
+ * With `typed` the last agent works on until the model has read what the person typed meanwhile.
+ */
+const worksOn = (host: Host, typed = false) => ({ waits, agents, heard }: Playing) =>
+  host === "V2" && (waits < agents.length || (typed && agents.length > 1 && !heard.includes(TYPED)));
+
 /** One session: it loads a skill, calls the app and gives its findings. */
-const session = (key: string, app: AppServer): AgentPlay => ({
+const session = (host: Host, key: string, app: AppServer, { funded, fails }: Run, typed: boolean): AgentPlay => ({
+  holds: worksOn(host, typed),
+  fails: (prompt) => (fails !== undefined && prompt.includes(CHARTERS[fails].charter) ? MODEL_ERROR : undefined),
   *script(prompt) {
-    const i = FUNDED.findIndex(({ charter }) => prompt.includes(charter));
+    const i = CHARTERS.slice(0, funded).findIndex(({ charter }) => prompt.includes(charter));
     if (i < 0) throw new Error("the prompt holds no funded charter");
     yield* skill("heuristics");
     const answer = yield* shell(`curl -sS -i 'http://${app.address}${requestOf(key, `session-${i}`)}'`);
     if (!answer.includes(SEEN) || !answer.includes("500")) throw new Error(`curl did not bring the app's answer: ${answer}`);
-    return fenced(findings(FUNDED[i].charter, i));
+    return fenced(findings(CHARTERS[i].charter, i));
   },
 });
 
@@ -177,19 +201,24 @@ const context = (app: AppServer) =>
     "Session budget: 12 probes, at most 60 tool calls.",
   ].join("\n");
 
+const bugLine = ({ severity, summary }: { severity: string; summary: string }) => `- **${severity}**: ${summary}`;
+const unusableLine = (charter: string) => `- Unusable session, its explorer ended with an error: ${charter}`;
+
 const slugOf = (target: string) => target.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40).replace(/-$/, "");
 
-function explore(key: string, name: Shell, project: string, target: string, app: AppServer): Play {
+function explore(host: Host, key: string, name: Shell, project: string, target: string, app: AppServer, asked: Run, typed: boolean): Play {
   const at = (path: string) => join(project, path);
   return {
     key,
     agents: {
       "charter-generator": {
+        holds: worksOn(host),
         *script() {
+          for (const name of AGENT_SKILLS["charter-generator"]) yield* skill(name);
           return fenced({ target, charters: CHARTERS, coverage_notes: "Three areas." });
         },
       },
-      explorer: session(key, app),
+      explorer: session(host, key, app, asked, typed),
     },
     *main(received) {
       yield* checkShell(name);
@@ -205,8 +234,12 @@ function explore(key: string, name: Shell, project: string, target: string, app:
       yield { do: "read", path: at(".exploratory/backlog.md") };
       const { charters } = yield* agentJson("charter-generator", key, `target=${target}`);
       const sessions: any[] = [];
-      for (const { charter } of charters.slice(0, Math.max(1, Math.round(TIMEBOX / 90)))) {
-        sessions.push(yield* agentJson("explorer", key, `charter=${charter}\n\nenvironment context=\n${context(app)}`));
+      const unusable: string[] = [];
+      const funded = Math.max(1, Math.round(timeboxOf(asked) / 90));
+      for (const { charter } of charters.slice(0, funded)) {
+        const found = yield* agentJson("explorer", key, `charter=${charter}\n\nenvironment context=\n${context(app)}`, true);
+        if (found) sessions.push(found);
+        else unusable.push(unusableLine(charter));
       }
       const stamp = /^\d{4}-\d\d-\d\d-\d{4}$/m.exec(yield* shell(blockWith(received, "date +")))?.[0];
       if (!stamp) throw new Error("the command's date block printed no timestamp");
@@ -215,8 +248,8 @@ function explore(key: string, name: Shell, project: string, target: string, app:
       if (!existsSync(at(".exploratory/sessions"))) throw new Error("the command's mkdir block made no folder for the debrief");
       const order = ["Critical", "High", "Moderate", "Minor"];
       const bugs = sessions.flatMap((one) => one.bugs).sort((a, b) => order.indexOf(a.severity) - order.indexOf(b.severity));
-      yield* write(at(debrief), `# Debrief\n\n${bugs.map(({ severity, summary }) => `- **${severity}**: ${summary}`).join("\n")}\n`);
-      const later = charters.slice(sessions.length).map(({ charter }: { charter: string }) => `- [ ] **deferred-charter** - ${charter}`);
+      yield* write(at(debrief), `# Debrief\n\n${bugs.map(bugLine).join("\n")}\n\n## Obstacles\n\n${unusable.join("\n")}\n`);
+      const later = charters.slice(funded).map(({ charter }: { charter: string }) => `- [ ] **deferred-charter** - ${charter}`);
       const parked = sessions.flatMap((one) => one.off_charter).map((item) => `- [ ] **parked** - ${item}`);
       yield* write(at(".exploratory/backlog.md"), `# Backlog\n\n${[...later, ...parked].join("\n")}\n`);
       yield* write(at(".exploratory/coverage.md"), `# Product coverage outline\n\n## Areas\n\n### ${target}\n`);
@@ -355,19 +388,19 @@ const ATTACHED = /Called the Read tool with the following input: .*/;
 
 /**
  * What is wrong with how the agents were started and answered. Each start the script made must be one agent, no other may run,
- * and each must have its answer before the next one starts. OpenCode 1 gives the answer as the call's result; OpenCode 2 gives
+ * and each must have ended before the next one starts. The one at `failed`, if any, must end with an error. OpenCode 1 gives the answer as the call's result; OpenCode 2 gives
  * it later, in a message of its own.
  */
-export function dispatchProblems({ host, playing }: Pick<Left, "host" | "playing">, names: string[]): string[] {
+export function dispatchProblems({ host, playing }: Pick<Left, "host" | "playing">, names: string[], failed?: number): string[] {
   const started = playing.steps.filter(({ action }) => action.do === "agent");
   return [
     ...differs("the agents that worked", names, playing.agents.map(({ name }) => name)),
-    ...differs("how many agents had answered when each started", names.map((_, i) => i), playing.agents.map(({ after }) => after)),
-    ...started.flatMap(({ result, first }) => {
+    ...differs("how many agents had ended when each started", names.map((_, i) => i), playing.agents.map(({ after }) => after)),
+    ...started.flatMap(({ result, first }, i) => {
       if (host === "V1") return first === undefined ? [] : [`OpenCode 1 answered in the background: ${first}`];
       const id = /sessionID: (\w+)/.exec(first ?? "")?.[1];
       if (!id) return [`OpenCode 2 did not say that the agent works in the background: ${first ?? result.slice(0, 200)}`];
-      return lacks("the agent's result", result.slice(0, 600), `<background-result kind="subagent" sessionID="${id}" state="completed"`);
+      return lacks("the agent's result", result.slice(0, 600), `<background-result kind="subagent" sessionID="${id}" state="${i === failed ? "error" : "completed"}"`);
     }),
   ];
 }
@@ -407,6 +440,8 @@ export interface Case {
   key: string;
   command: string;
   args: string;
+  /** What the person types in V2 while an agent works. */
+  types?: Typed;
   /** The project's own opencode.json. */
   settings?(project: string): object;
   play(project: string, app: AppServer): Play;
@@ -414,30 +449,39 @@ export interface Case {
   check(left: Left): string[];
 }
 
-function exploreCase(key: string, name: Shell, from = ""): Case {
+function exploreCase(host: Host, key: string, shell: Shell, name: string, size = TWO, types?: Typed): Case {
   const target = `Checkout "codes" & it's ${key}`;
+  const charters = CHARTERS.slice(0, size.funded);
+  const answered = answeredOf(size);
   return {
-    name: `/explore goes from a target to a written debrief with one charter run and two explorer sessions${from}`,
+    name: `/explore ${name}`,
     key,
     command: "explore",
-    args: `${target} --timebox ${TIMEBOX}`,
-    play: (project, app) => explore(key, name, project, target, app),
+    args: `${target} --timebox ${timeboxOf(size)}`,
+    types,
+    play: (project, app) => explore(host, key, shell, project, target, app, size, types !== undefined),
     check(left) {
       const { playing, project } = left;
       const files = made(left);
       const debrief = files.find((file) => file.startsWith(".exploratory/sessions/")) ?? "no debrief";
       const text = existsSync(join(project, debrief)) ? readFileSync(join(project, debrief), "utf8") : "";
       const prompts = playing.agents.slice(1).map(({ prompt }) => prompt);
-      const [second, first] = BUGS.map(({ severity, summary }) => `- **${severity}**: ${summary}`);
+      // The second charter's bug is the worse one, so it comes first.
+      const bugs = answered.map((i) => bugLine(BUGS[i])).toReversed().join("\n");
+      const backlog = existsSync(join(project, ".exploratory/backlog.md")) ? readFileSync(join(project, ".exploratory/backlog.md"), "utf8") : "";
       return [
-        ...dispatchProblems(left, ["charter-generator", "explorer", "explorer"]),
+        ...dispatchProblems(left, ["charter-generator", ...charters.map(() => "explorer")], size.fails === undefined ? undefined : size.fails + 1),
+        // OpenCode 2 gave each answer only after the model had ended its turn.
+        ...differs("how many agents the model waited for", host === "V2" ? charters.length + 1 : 0, playing.waits),
+        ...(types ? lacks("what the model heard while it waited", playing.heard, types.text) : []),
         ...(new RegExp(`^\\.exploratory/sessions/\\d{4}-\\d\\d-\\d\\d-\\d{4}-checkout-codes-it-s-${key}\\.md$`).test(debrief) ? [] : [`the debrief is ${debrief}`]),
         ...differs("the files it wrote", [".exploratory/backlog.md", ".exploratory/coverage.md", debrief], files),
-        ...lacks("the debrief", text, `${first}\n${second}\n`),
-        ...lacks("the backlog", existsSync(join(project, ".exploratory/backlog.md")) ? readFileSync(join(project, ".exploratory/backlog.md"), "utf8") : "", DEFERRED.charter, PARKED),
-        ...FUNDED.flatMap(({ charter }, i) => differs(`which session got charter ${i + 1}`, [i], prompts.flatMap((prompt, k) => (prompt.includes(charter) ? [k] : [])))),
+        ...lacks("the debrief", text, `# Debrief\n\n${bugs}\n\n`),
+        ...differs("the sessions the debrief calls unusable", size.fails === undefined ? [] : [unusableLine(CHARTERS[size.fails].charter)], lines(text).filter((line) => line.startsWith("- Unusable"))),
+        ...lacks("the backlog", backlog, ...CHARTERS.slice(size.funded).map(({ charter }) => charter), ...(answered.includes(1) ? [PARKED] : [])),
+        ...charters.flatMap(({ charter }, i) => differs(`which session got charter ${i + 1}`, [i], prompts.flatMap((prompt, k) => (prompt.includes(charter) ? [k] : [])))),
         ...prompts.flatMap((prompt) => lacks("a session's prompt", prompt, context(left.app))),
-        ...differs("what the app was asked", FUNDED.map((_, i) => `GET ${requestOf(key, `session-${i}`)}`), [...new Set(asked(left, key))]),
+        ...differs("what the app was asked", answered.map((i) => `GET ${requestOf(key, `session-${i}`)}`), [...new Set(asked(left, key))]),
       ];
     },
   };
@@ -760,33 +804,6 @@ export function runCases(host: Host): Case[] {
   ];
 }
 
-/** Only OpenCode 2 has a wait: there an agent works in the background, and this one answers only once the model was asked again. */
-function waitCase(key: string): Case {
-  return {
-    name: "a wait for a background agent ends when its answer comes",
-    key,
-    command: "explore",
-    args: key,
-    play: () => ({
-      key,
-      agents: {
-        "charter-generator": {
-          holds: ({ waited }) => !waited,
-          *script() {
-            return fenced({ target: key, charters: CHARTERS });
-          },
-        },
-      },
-      *main() {
-        const { charters } = yield* agentJson("charter-generator", key, `target=${key}`);
-        if (charters.length !== CHARTERS.length) throw new Error("the answer is not the agent's");
-        return "done";
-      },
-    }),
-    check: (left) => [...dispatchProblems(left, ["charter-generator"]), ...differs("the model waited", true, left.playing.waited), ...differs("the files it wrote", [], made(left))],
-  };
-}
-
 /** The other commands: their text is all this looks at, so the model does nothing. */
 const textCase = (command: string): Case => {
   const key = `hk-text-${command}`;
@@ -805,20 +822,31 @@ const textCase = (command: string): Case => {
   };
 };
 
-/** The cases of one server of `host`. The commands' texts do not depend on the shell, nor does the wait. */
+const WHOLE = "goes from a target to a written debrief with one charter run and two explorer sessions";
+
+/** The cases of one server of `host`. The commands' texts do not depend on the shell, nor do the other ways an explorer can end. */
 export function casesOf(host: Host, shell: Shell, install: Install): Case[] {
   // Its project has no install, so all it uses comes from the global one.
   if (install === "global") {
     return [
-      exploreCase("hk-global", shell, " from a global install"),
+      exploreCase(host, "hk-global", shell, `${WHOLE} from a global install`),
       limitCase(host, "hk-far", " after a global install"),
       host === "V1" ? limitCase(host, "hk-outruled", " after a global install, also when the project's own opencode.json allows everything", ALLOW_ALL) : openedCase("hk-outruled"),
     ];
   }
-  const both = [exploreCase("hk-whole", shell), reportCase("hk-report", shell)];
+  const both = [exploreCase(host, "hk-whole", shell, WHOLE), reportCase("hk-report", shell)];
   if (shell === "zsh") return both;
-  both.push(probeCase("hk-probe"), leaveCase(host, "hk-leave", ""), limitCase(host, "hk-limits", ""), limitCase(host, "hk-allowed", ", also when the project's own opencode.json allows everything", ALLOW_ALL));
-  return [...both, ...(host === "V2" ? [waitCase("hk-wait")] : []), ...LISTED.command.filter((name) => name !== "explore").map(textCase)];
+  both.push(
+    exploreCase(host, "hk-error", shell, "calls a session unusable when its explorer ends with an error, and still runs the next charter", { funded: 2, fails: 0 }),
+    host === "V1"
+      ? exploreCase(host, "hk-one", shell, "ends with a debrief when only one charter is funded", { funded: 1 })
+      : exploreCase(host, "hk-one", shell, "ends with a debrief when only one charter is funded and the person types while its explorer works", { funded: 1 }, { text: TYPED, during: 2 }),
+    probeCase("hk-probe"),
+    leaveCase(host, "hk-leave", ""),
+    limitCase(host, "hk-limits", ""),
+    limitCase(host, "hk-allowed", ", also when the project's own opencode.json allows everything", ALLOW_ALL),
+  );
+  return [...both, ...LISTED.command.filter((name) => name !== "explore").map(textCase)];
 }
 
 /**

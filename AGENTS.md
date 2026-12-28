@@ -85,10 +85,16 @@ yes.
 
 ## Custom Agents
 
-Subagents are dispatched by the commands (via `@mention`); they are not invoked
-directly from a user prompt. They live at `agents/<name>.md` (OpenCode subagent format:
-`mode: subagent`, and a `permission` block that refuses every tool and folder first and
-then allows the few that the agent needs; `lib/test-agents.sh` checks it).
+Subagents are dispatched by the commands; they are not invoked directly from a user
+prompt. A command starts one with the `task` tool and its `subagent_type` in OpenCode 1,
+and with the `subagent` tool and its `agent` in OpenCode 2. There the first reply only
+confirms the start, and the result comes in a later message, so the command ends its turn
+and goes on from that message; `/explore` never has two explorers at work. A mention that
+the model writes starts nothing: only a user's own prompt turns one into a call.
+
+The agents live at `agents/<name>.md` (OpenCode subagent format: `mode: subagent`, and a
+`permission` block that refuses every tool and folder first and then allows the few that
+the agent needs; `lib/test-agents.sh` checks it).
 
 - **charter-generator** — turns a target (plus optional risk context) into a ranked
   list of charters via an SFDIPOT sweep, charter-source mining, and the Nightmare
@@ -153,14 +159,14 @@ or the Gemini/Codex ports), use these equivalents:
 | `Read` | `read` |
 | `Grep` | `grep` |
 | `Glob` | `glob` |
-| `Bash` | `bash` |
+| `Bash` | `bash` (OpenCode 1), `shell` (OpenCode 2) |
 | `WebFetch` | `webfetch` |
 | `Skill(skill: "x")` | the `skill` tool |
-| `Agent` (subagent dispatch) | `@agent-name` mention |
+| `Agent` (subagent dispatch) | `task` with `subagent_type` (OpenCode 1), `subagent` with `agent` (OpenCode 2) |
 
 The table is for the main conversation. The two agents hold only what their
 `permission` blocks allow: `read`, `grep`, `glob` and `skill`, and for the explorer
-`bash`, which OpenCode 2 calls `shell`. A tool added to an agent's text has to be
+`bash` or `shell`. A tool added to an agent's text has to be
 allowed in its block too, or OpenCode refuses it.
 
 OpenCode has native slash commands, so the seven commands above are first-class — there

@@ -194,7 +194,9 @@ The end-to-end flow is **Charter → Recon → Explore → Note → Debrief.**
   nothing runnable), it runs unattended and never asks a question; a bug source it
   cannot read stops the run rather than falling back to another session.
 
-**2 subagents** (dispatched by the commands via `@mention`, not invoked directly):
+**2 subagents** (started by the commands, not invoked directly: with the `task` tool in
+OpenCode 1 and the `subagent` tool in OpenCode 2, where a command ends its turn and goes
+on when the agent's result arrives):
 
 - **[`charter-generator`](agents/charter-generator.md)** — turns a target (plus
   optional risk context) into a ranked list of charters via an SFDIPOT sweep,
@@ -536,11 +538,17 @@ It needs [Bun](https://bun.sh), `git`, `curl`, `zsh`, and `unzip` and `lsof` on 
   two `explorer` sessions one after the other that call the pretend app with `curl`, the
   command's own shell blocks, and the debrief, the backlog and the coverage outline on
   disk. It does so in bash and in zsh from a project install, and in bash from a global
-  one. In both shells an `explorer` that is given a report path loads a skill, keeps the
-  app's answer in a scratch file, removes it, and writes its report with the command from
-  its own text; the same command must then refuse to write there again. It makes its scratch
-  folder with the command from its own text, OpenCode may ask nothing meanwhile, and the
-  folder must be gone at the end. In zsh the temporary folder is named through a link.
+  one. In OpenCode 2 every agent of these runs answers only after the main conversation
+  has ended its turn, and no explorer may start before the one before it has ended. Two
+  more runs in bash have a first explorer that ends with an error, where the next charter
+  must still run and the debrief must name the lost session, and a time box that pays for
+  one charter only; in OpenCode 2 the person types a message in that one while the explorer
+  works, which must start nothing. In both shells an `explorer` that is given a report path
+  loads a skill, keeps the app's answer in a scratch file, removes it, and writes its
+  report with the command from its own text; the same command must then refuse to write
+  there again. It makes its scratch folder with the command from its own text, OpenCode may
+  ask nothing meanwhile, and the folder must be gone at the end. In zsh the temporary
+  folder is named through a link.
   Three more sessions work a probe file in a declared folder inside the project, name a file
   outside it, which must be refused with the findings still returned, and run under
   `opencode run` with a process of their own, which must be gone too. A fourth names an
@@ -551,9 +559,8 @@ It needs [Bun](https://bun.sh), `git`, `curl`, `zsh`, and `unzip` and `lsof` on 
   own `opencode.json` allows them everything. The exception is OpenCode 2 after a global
   install: there the run checks that such a file does open them, as the limits above say.
   It also shows that the explorer's shell reads and writes a file outside the project. Each
-  of the other six commands must reach the model with its whole text and the arguments as typed. In
-  OpenCode 2, where an agent works in the background, the main conversation must go on
-  when the answer comes.
+  of the other six commands must reach the model with its whole text and the arguments as
+  typed.
 - **What it downloads.** The two pinned OpenCode releases, about 180 MB together, from
   OpenCode's GitHub releases, into a temporary folder. Each is checked against its pinned
   checksum before it is unpacked. To download them only once, save them as
@@ -585,7 +592,8 @@ It needs [Bun](https://bun.sh), `git`, `curl`, `zsh`, and `unzip` and `lsof` on 
   program is a stand-in that finds nothing, so that `grep` really returns a line from a
   secret file is not shown, only that OpenCode lets it look there. Nor full runs of the six
   other commands, `/explore` with `--charters`, `--probes`, `--output` or a saved
-  `.exploratory.md`, its plan-only path, the harness of a real test framework or one that
+  `.exploratory.md`, its plan-only path, a run that is stopped, an explorer that never
+  answers, the harness of a real test framework or one that
   `/explore` declares, the explorer's verify mode, `install.ps1`, a global install with
   another `XDG_CONFIG_HOME`, and OpenCode versions other than the pinned ones. It does not
   look for the machine-wide settings that an administrator can set for OpenCode.

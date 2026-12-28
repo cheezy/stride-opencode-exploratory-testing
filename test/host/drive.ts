@@ -19,7 +19,13 @@ export interface OpenCode {
   /** The names OpenCode has for `project`. */
   list(kind: Kind, project: string, signal: AbortSignal): Promise<string[]>;
   /** Works `/name args` in `project` until its script is at its end. Gives the permission prompts it met; each was allowed. */
-  work(project: string, name: string, args: string, playing: Playing, signal: AbortSignal): Promise<string[]>;
+  work(project: string, name: string, args: string, playing: Playing, signal: AbortSignal, types?: Typed): Promise<string[]>;
+}
+
+/** What the person types in V2 while the model waits for an agent, the `during`th one it waits for. */
+export interface Typed {
+  text: string;
+  during: number;
 }
 
 /** Looks again until there is something, or the signal stops it. */
@@ -74,7 +80,7 @@ export function connect(host: Host, url: string): OpenCode {
       return found.map(({ name, id }) => name ?? id ?? "");
     },
 
-    async work(project, name, args, playing, signal) {
+    async work(project, name, args, playing, signal, types) {
       const permissions: string[] = [];
       const answered = new Set<string>();
       /** Answers what is open and not answered yet. */
@@ -111,7 +117,12 @@ export function connect(host: Host, url: string): OpenCode {
       await until(signal, async () => (await this.list("command", project, signal)).includes(name));
       const session = await ask(signal, project, "POST", "/api/session", { location: { directory: project } });
       await ask(signal, project, "POST", `/api/session/${session.id}/command`, { name, text: args });
+      let toType = types;
       while (!playing.finished) {
+        if (toType && playing.waits >= toType.during) {
+          await ask(signal, project, "POST", `/api/session/${session.id}/prompt`, { text: toType.text });
+          toType = undefined;
+        }
         await reply("/api/permission/request", (open) => {
           permissions.push(`${open.action} ${open.resources}`);
           return [`/api/session/${open.sessionID}/permission/${open.id}/reply`, { decision: "once" }];

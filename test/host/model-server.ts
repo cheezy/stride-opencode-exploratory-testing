@@ -42,6 +42,8 @@ export interface AgentPlay {
   insists?: true;
   /** Holds the agent's first request back while it is true. */
   holds?(playing: Playing): boolean;
+  /** Why the model's provider refuses this prompt, for an agent that ends with an error. */
+  fails?(prompt: string): string | undefined;
 }
 
 export interface Done {
@@ -60,7 +62,9 @@ export interface AgentRun {
   offered: string[];
   steps: Done[];
   finished: boolean;
-  /** How many of the agents before it had their answer when it started. */
+  /** True when it ended with an error. */
+  failed?: true;
+  /** How many of the agents before it had ended when it started. */
   after: number;
 }
 
@@ -71,8 +75,10 @@ export interface Playing {
   agents: AgentRun[];
   /** The step whose result has not come yet. */
   pending?: Action;
-  /** True once the model was asked again while an agent still worked. */
-  waited: boolean;
+  /** For how many agents the model was asked again while they still worked. */
+  waits: number;
+  /** What came after the first reply of the agent the model waits for, or waited for last. */
+  heard: string;
   /** What went wrong; the conversation ends at the first one. */
   problems: string[];
   finished: boolean;
@@ -170,8 +176,9 @@ class Follower {
   readonly steps: Done[] = [];
   pending?: Action;
   finished = false;
-  /** True once the model was asked again before an agent's result had come. */
-  waited = false;
+  /** The steps whose agent still worked when the model was asked again. */
+  private readonly waitedAt = new Set<number>();
+  heard = "";
   /** What the model prints when the script is over. */
   private end = "finished";
 
@@ -188,7 +195,7 @@ class Follower {
     if (!this.finished) {
       const result = this.resultIn(messages);
       if (result === "wait") {
-        this.waited = true;
+        this.waitedAt.add(this.steps.length);
         return say("waiting");
       }
       if (result) {
@@ -200,6 +207,10 @@ class Follower {
     const made = toolCall(this.host, this.pending);
     if (!this.insists && !offered.includes(made.tool)) throw new Error(`OpenCode offers no tool "${made.tool}"; it offers: ${offered.join(", ")}`);
     return call(made, this.steps.length);
+  }
+
+  get waits(): number {
+    return this.waitedAt.size;
   }
 
   private take({ done, value }: IteratorResult<Action, string>): void {
@@ -219,13 +230,14 @@ class Follower {
     const session = this.pending?.do === "agent" && IN_BACKGROUND.exec(text)?.[1];
     if (!session) return { result: text };
     const later = messages.slice(place + 1).filter(({ role }) => role !== "assistant").map(({ content }) => textOf(content));
+    this.heard = later.join("\n");
     const result = later.find((message) => message.includes(resultOf(session)));
     return result === undefined ? "wait" : { result, first: text };
   }
 }
 
 class Conversation {
-  readonly state: Playing = { received: "", steps: [], agents: [], waited: false, problems: [], finished: false };
+  readonly state: Playing = { received: "", steps: [], agents: [], waits: 0, heard: "", problems: [], finished: false };
   private follower?: Follower;
   private readonly agents = new Map<AgentRun, Follower>();
   /** Set when the server stops, so that no agent is held back for ever. */
@@ -238,13 +250,18 @@ class Conversation {
 
   /** An agent's request. One with no results yet is a new start. */
   async agent(name: string, messages: Message[], offered: string[]): Promise<Response> {
-    const { script, holds, insists } = this.play.agents![name];
+    const { script, holds, fails, insists } = this.play.agents![name];
     const { agents } = this.state;
     const prompt = textsOf(messages, "user");
     if (!messages.some(({ role }) => role === "tool")) {
-      const started: AgentRun = { name, system: textsOf(messages, "system"), prompt, offered, steps: [], finished: false, after: agents.filter(({ finished }) => finished).length };
+      const started: AgentRun = { name, system: textsOf(messages, "system"), prompt, offered, steps: [], finished: false, after: agents.filter(({ finished, failed }) => finished || failed).length };
       agents.push(started);
       while (holds?.(this.state) && !this.state.finished && !this.stopped) await Bun.sleep(30);
+      const error = fails?.(prompt);
+      if (error) {
+        started.failed = true;
+        return Response.json({ error: { message: error, type: "invalid_request_error" } }, { status: 400 });
+      }
       try {
         this.agents.set(started, new Follower(this.host, script(prompt, started.system), insists));
       } catch (error) {
@@ -278,7 +295,8 @@ class Conversation {
     } finally {
       state.steps = this.follower?.steps ?? [];
       state.pending = this.follower?.pending;
-      state.waited = this.follower?.waited ?? false;
+      state.waits = this.follower?.waits ?? 0;
+      state.heard = this.follower?.heard ?? "";
       state.finished ||= this.follower?.finished ?? false;
     }
   }

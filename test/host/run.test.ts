@@ -303,9 +303,9 @@ describe("an agent", () => {
   test("in the background: the script waits for its own answer", async () => {
     await withModel("V2", script, async (model, playing) => {
       expect((await ask(model, [user], TOOLS.V2)).tool).toBe("subagent");
-      expect(playing.waited).toBe(false);
+      expect(playing.waits).toBe(0);
       expect(await ask(model, [user, launched], TOOLS.V2)).toEqual({ text: "waiting" });
-      expect(playing).toMatchObject({ steps: [], waited: true });
+      expect(playing).toMatchObject({ steps: [], waits: 1, heard: "" });
       expect(await ask(model, [user, launched, said, later], TOOLS.V2)).toMatchObject({ tool: "shell" });
       expect(got).toBe(later.content);
       expect(playing.steps).toMatchObject([{ action: { do: "agent" }, result: later.content, first }]);
@@ -326,13 +326,60 @@ describe("an agent", () => {
     });
   });
 
+  test("in the background: what the person types is heard, and starts nothing", async () => {
+    function* two(): Script {
+      yield { do: "agent", name: "helper", prompt: `${prompt.content} one` };
+      yield { do: "agent", name: "helper", prompt: `${prompt.content} two` };
+      return "over";
+    }
+    const typed = { role: "user", content: "start the next one now" };
+    await withModel("V2", two, async (model, playing) => {
+      await ask(model, [user], TOOLS.V2);
+      for (const more of [[typed], [typed, said, typed]]) {
+        expect(await ask(model, [user, launched, said, ...more], TOOLS.V2)).toEqual({ text: "waiting" });
+        expect(playing).toMatchObject({ steps: [], waits: 1, heard: more.filter(({ role }) => role === "user").map(({ content }) => content).join("\n") });
+      }
+      expect(await ask(model, [user, launched, said, typed, said, later], TOOLS.V2)).toMatchObject({ tool: "subagent" });
+    });
+  });
+
+  test("in the background: one that never answers keeps the script at its step, however often the model is asked", async () => {
+    await withModel("V2", script, async (model, playing) => {
+      await ask(model, [user], TOOLS.V2);
+      const messages = [user, launched];
+      for (const other of ["still there?", "go on", "ses_1 is done"]) {
+        messages.push(said, { role: "user", content: other });
+        expect(await ask(model, messages, TOOLS.V2)).toEqual({ text: "waiting" });
+      }
+      expect(playing).toMatchObject({ steps: [], waits: 1, finished: false, pending: { do: "agent" } });
+    });
+  });
+
+  test("in the background: the last of two that never answers leaves the first one's answer as it is", async () => {
+    function* two(): Script {
+      yield { do: "agent", name: "helper", prompt: "one" };
+      yield { do: "agent", name: "helper", prompt: "two" };
+      return "over";
+    }
+    const second = result("The agent is working in the background (sessionID: ses_2).");
+    await withModel("V2", two, async (model, playing) => {
+      await ask(model, [user], TOOLS.V2);
+      await ask(model, [user, launched, said, later], TOOLS.V2);
+      // The first one's result comes again, as a late copy would.
+      for (const more of [[], [later], [later, said, user]]) {
+        expect(await ask(model, [user, launched, said, later, second, ...more], TOOLS.V2)).toEqual({ text: "waiting" });
+      }
+      expect(playing).toMatchObject({ steps: [{ result: later.content }], waits: 1, finished: false });
+    });
+  });
+
   test("in OpenCode 1 its answer is the call's own result", async () => {
     await withModel("V1", script, async (model, playing) => {
       expect((await ask(model, [user], TOOLS.V1)).tool).toBe("task");
       expect(await ask(model, [user, result(ANSWER)], TOOLS.V1)).toMatchObject({ tool: "bash" });
       expect(got).toBe(ANSWER);
       expect(playing.steps[0]).not.toHaveProperty("first");
-      expect(playing.waited).toBe(false);
+      expect(playing.waits).toBe(0);
     });
   });
 
@@ -411,6 +458,17 @@ describe("an agent", () => {
     await withModel("V1", script, use, { script: oneStep });
   });
 
+  test("that fails is refused by the model's provider, and counts as ended for the next one", async () => {
+    const prompts = ["bad", "good"].map((text) => ({ role: "user", content: `${prompt.content} ${text}` }));
+    const use = async (model: ModelServer, playing: Playing) => {
+      await expect(ask(model, [prompts[0]], TOOLS.V1)).rejects.toThrow();
+      expect(await ask(model, [prompts[1]], TOOLS.V1)).toEqual({ text: ANSWER });
+      expect(playing.agents.map(({ after, finished, failed }) => [after, finished, failed])).toEqual([[0, false, true], [1, true, undefined]]);
+      expect(playing.problems).toEqual([]);
+    };
+    await withModel("V1", script, use, { ...answers, fails: (asked) => (asked.endsWith("bad") ? "out of order" : undefined) });
+  });
+
   test("is held back while its case says so", async () => {
     const use = async (model: ModelServer) => {
       await ask(model, [user], TOOLS.V2);
@@ -421,7 +479,7 @@ describe("an agent", () => {
       await ask(model, [user, launched], TOOLS.V2);
       expect(await answer).toEqual({ text: ANSWER });
     };
-    await withModel("V2", script, use, { ...answers, holds: ({ waited }) => !waited });
+    await withModel("V2", script, use, { ...answers, holds: ({ waits }) => waits === 0 });
   });
 
   test("that is held back for ever is let go when the model stops", async () => {
@@ -554,11 +612,11 @@ test("opencode run gets the command's name in OpenCode 1 and its text in OpenCod
   expect(text).not.toStartWith("---");
 });
 
-test("every command has a case, and only OpenCode 2 has the one for the wait", () => {
+test("every command has a case, and only in OpenCode 2 does a person type while an agent works", () => {
   for (const host of HOSTS) {
     const cases = casesOf(host, "bash", "project");
     expect([...new Set(cases.map(({ command }) => command))].toSorted()).toEqual([...LISTED.command]);
-    expect(cases.filter(({ name }) => name.startsWith("a wait")).length).toBe(host === "V2" ? 1 : 0);
+    expect(cases.filter(({ types }) => types).length).toBe(host === "V2" ? 1 : 0);
   }
 });
 
@@ -573,7 +631,7 @@ describe("a case", () => {
   const tested: Case = { name: "n", key: "k", command: "recon", args: "a \"b\" & $& $1", play: () => ({ key: "k", *main() { return "done"; } }), check: () => ["its own check"] };
   const received = readFileSync(join(import.meta.dir, "../../commands/recon.md"), "utf8").replace(/^---\n[\s\S]*?\n---\n/, "").trim().replaceAll("$ARGUMENTS", () => tested.args);
   const left = (over: Partial<Playing>, permissions: string[] = [], scratch: string[] = []) =>
-    ({ host: "V1", permissions, scratch, playing: { received, steps: [], agents: [], problems: [], waited: false, finished: true, ...over } }) as unknown as Left;
+    ({ host: "V1", permissions, scratch, playing: { received, steps: [], agents: [], problems: [], waits: 0, heard: "", finished: true, ...over } }) as unknown as Left;
 
   test("has only its own check's problems when the command came whole", () => {
     expect(problemsOf(tested, left({}))).toEqual(["its own check"]);
@@ -635,7 +693,7 @@ describe("the starts of agents", () => {
 
   test("are wrong when the second one started before the first had answered", () => {
     const together = playing([{ action, result: "text" }, { action, result: "text" }], [worked(0), worked(0)]);
-    expect(dispatchProblems({ host: "V1", playing: together }, ["helper", "helper"])).toEqual(["how many agents had answered when each started: expected [0,1], got [0,0]"]);
+    expect(dispatchProblems({ host: "V1", playing: together }, ["helper", "helper"])).toEqual(["how many agents had ended when each started: expected [0,1], got [0,0]"]);
   });
 
   test("are wrong when the answer came the other version's way", () => {
@@ -649,6 +707,92 @@ describe("the starts of agents", () => {
     ["without its tag", "text"],
   ])("are wrong with a later message %s", (_, result) => {
     expect(dispatchProblems({ host: "V2", playing: playing([{ action, result, first }]) }, ["helper"]).join()).toContain("the agent's result does not hold");
+  });
+});
+
+// --- What /explore left behind ---
+
+describe("an /explore", () => {
+  const app = { address: "127.0.0.1:1", requests: [] as string[] };
+  const charterOf = (area: string) => `Explore ${area} at the checkout with odd input to discover where totals go wrong`;
+  const [codes, receipts, refunds] = ["codes", "receipts", "refunds"].map(charterOf);
+  const environment = `AUTHORIZED_NON_PRODUCTION: yes\nALLOWED_HOSTS: ${app.address}\nThe app is at http://${app.address}/checkout. Tools: curl through bash. No test accounts.\nSession budget: 12 probes, at most 60 tool calls.`;
+  const FIRST_BUG = "- **High**: An empty code answers 500";
+  const SECOND_BUG = "- **Critical**: A receipt shows another total";
+  const UNUSABLE = `- Unusable session, its explorer ended with an error: ${codes}`;
+
+  interface Shape {
+    charters: string[];
+    /** How many had ended when each agent started; one after the other when left out. */
+    after?: number[];
+    failed?: number;
+    sessions: number[];
+    debrief: string;
+    backlog: string;
+    waits?: number;
+    heard?: string;
+  }
+  /** What is wrong with a run of the case `key` that left `shape` behind. */
+  const problems = (host: Host, key: string, shape: Shape) => {
+    const project = mkdtempSync(join(tmpdir(), "explore-left-"));
+    try {
+      const files = { [`.exploratory/sessions/2026-01-01-0000-checkout-codes-it-s-${key}.md`]: shape.debrief, ".exploratory/backlog.md": shape.backlog, ".exploratory/coverage.md": "" };
+      mkdirSync(join(project, ".exploratory/sessions"), { recursive: true });
+      for (const [path, text] of Object.entries(files)) writeFileSync(join(project, path), text);
+      const names = ["charter-generator", ...shape.charters.map(() => "explorer")];
+      const agents = names.map((name, i) => ({ name, after: shape.after?.[i] ?? i, prompt: i === 0 ? "" : `charter=${shape.charters[i - 1]}\n${environment}` }));
+      const steps = names.map((name, i) => {
+        const state = i === shape.failed ? "error" : "completed";
+        const action = { do: "agent", name, prompt: "" };
+        return host === "V1" ? { action, result: "text" } : { action, result: `<background-result kind="subagent" sessionID="s${i}" state="${state}">`, first: `(sessionID: s${i})` };
+      });
+      const playing = { agents, steps, waits: shape.waits ?? (host === "V2" ? names.length : 0), heard: shape.heard ?? "How long will this take?" };
+      const requests = shape.sessions.map((i) => `GET /checkout?case=${key}&by=session-${i}&code=`);
+      const git = () => Object.keys(files).toSorted((a, b) => (a < b ? -1 : 1)).map((path) => `?? ${path}`).join("\n");
+      const tested = casesOf(host, "bash", "project").find((other) => other.key === key)!;
+      return tested.check({ host, playing, project, git, app: { ...app, requests }, permissions: [], scratch: [] } as unknown as Left).join("\n");
+    } finally {
+      rmSync(project, { recursive: true });
+    }
+  };
+  const text = (bugs: string[], unusable: string[] = []) => `# Debrief\n\n${bugs.join("\n")}\n\n## Obstacles\n\n${unusable.join("\n")}\n`;
+  const parked = "The checkout page names no currency";
+  const one: Shape = { charters: [codes], sessions: [0], debrief: text([FIRST_BUG]), backlog: `${receipts}\n${refunds}` };
+  const two: Shape = { charters: [codes, receipts], sessions: [0, 1], debrief: text([SECOND_BUG, FIRST_BUG]), backlog: `${refunds}\n${parked}` };
+  const error: Shape = { charters: [codes, receipts], failed: 1, sessions: [1], debrief: text([SECOND_BUG], [UNUSABLE]), backlog: `${refunds}\n${parked}` };
+
+  test.each(HOSTS)("is right in %s when each funded charter had its session and one debrief holds them all", (host) => {
+    expect(problems(host, "hk-whole", two)).toBe("");
+    expect(problems(host, "hk-one", one)).toBe("");
+    expect(problems(host, "hk-error", error)).toBe("");
+  });
+
+  test.each([
+    ["two explorers worked at once", { after: [0, 1, 1] }, "how many agents had ended when each started: expected [0,1,2], got [0,1,1]"],
+    ["the debrief holds one session's bug only", { debrief: text([FIRST_BUG]) }, "the debrief does not hold"],
+    ["a session is called unusable that was not", { debrief: text([SECOND_BUG, FIRST_BUG], [UNUSABLE]) }, "the sessions the debrief calls unusable: expected []"],
+    ["the model did not wait for each agent", { waits: 2 }, "how many agents the model waited for: expected 3, got 2"],
+  ] as [string, Partial<Shape>, string][])("with two charters is wrong when %s", (_, over, problem) => {
+    expect(problems("V2", "hk-whole", { ...two, ...over })).toContain(problem);
+  });
+
+  test.each([
+    ["a second charter ran", { charters: [codes, receipts], sessions: [0, 1] }, 'the agents that worked: expected ["charter-generator","explorer"]'],
+    ["none ran", { charters: [], sessions: [] }, 'the agents that worked: expected ["charter-generator","explorer"]'],
+    ["another charter ran than the first", { charters: [receipts] }, "which session got charter 1: expected [0], got []"],
+    ["a charter that did not run is not in the backlog", { backlog: receipts }, `the backlog does not hold ${JSON.stringify(refunds)}`],
+    ["the model never read what the person typed", { heard: "" }, "what the model heard while it waited does not hold"],
+  ] as [string, Partial<Shape>, string][])("with one charter funded is wrong when %s", (_, over, problem) => {
+    expect(problems("V2", "hk-one", { ...one, ...over })).toContain(problem);
+  });
+
+  test.each([
+    ["the next charter did not run", { charters: [codes], sessions: [] }, 'the agents that worked: expected ["charter-generator","explorer","explorer"]'],
+    ["the debrief does not name the lost session", { debrief: text([SECOND_BUG]) }, "the sessions the debrief calls unusable: expected"],
+    ["the explorer did not end with an error", { failed: undefined }, 'state=\\"error\\"'],
+    ["the lost session called the app", { sessions: [0, 1] }, "what the app was asked"],
+  ] as [string, Partial<Shape>, string][])("whose first explorer fails is wrong when %s", (_, over, problem) => {
+    expect(problems("V2", "hk-error", { ...error, ...over })).toContain(problem);
   });
 });
 

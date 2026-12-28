@@ -8,7 +8,7 @@ Close out an exploratory session: take the raw notes and findings and produce a 
 
 **Usage:** `/debrief [<notes-file>] [--output <path>]`
 
-The doctrine lives in the `session` skill (`skills/session/SKILL.md`), which owns both debrief templates, the note conventions, and the off-charter parking-lot idea. This command is the surface: it parses `$ARGUMENTS`, loads the notes, and renders the two templates.
+The doctrine lives in the `session` skill, which owns both debrief templates, the note conventions, and the off-charter parking-lot idea. This command is the surface: it parses `$ARGUMENTS`, loads the notes, and renders the two templates.
 
 ## What to do
 

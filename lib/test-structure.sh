@@ -63,6 +63,12 @@
 # fixture's two worked change-context examples checked against that contract.
 # The old edge-case wording is refused in the skill, README.md, AGENTS.md, the
 # fixture and /nightmare-headline as well, each rule with a break-it.
+# It pins how the commands start their agents: the tools of OpenCode 1 and
+# OpenCode 2, the first reply that only confirms the start, one explorer at a
+# time, a stop that stays a stop, the rules of /pair and /harden in both
+# versions' words, and no mention left in the commands, the entry skill,
+# AGENTS.md or README.md, each sentence with a break-it; and that no agent,
+# command or skill names a path under skills/ or fixtures/.
 # The explorer's one command for its scratch directory, with no bare `mktemp -d`
 # left in any rule file, and what a deny rule and a refused question each do to a
 # session, each with a break-it.
@@ -2205,7 +2211,7 @@ if [ -f "$CHARTER_GEN" ] && [ -f "$CHARTERING" ] && [ -f "$FIX_CHARTERS" ] && [ 
   done
 
   LENS_ROW=$(printf '%s\n' "$CG_TEXT" | grep -F -- '| `lens` | no |')
-  for needle in 'When `source` is `change-risk`, always present' 'skills/heuristics/SKILL.md'; do
+  for needle in 'When `source` is `change-risk`, always present' 'in the `heuristics` skill'; do
     if printf '%s\n' "$LENS_ROW" | grep -qF -- "$needle"; then
       ok "lens row says: ${needle}"
     else
@@ -2224,7 +2230,7 @@ if [ -f "$CHARTER_GEN" ] && [ -f "$CHARTERING" ] && [ -f "$FIX_CHARTERS" ] && [ 
   done
 
   CHANGE_MODE=$(printf '%s\n' "$CG_TEXT" | awk '$0 == "### Change mode" {f=1; next} f && /^## /{f=0} f{print}')
-  for needle in 'only when its trigger matches the change' '*When it applies*' 'skills/heuristics/SKILL.md' \
+  for needle in 'only when its trigger matches the change' '*When it applies*' '**`heuristics`** (load by name via the `skill` tool)' \
       'Ground that an edge case touches is not closed to a matching lens' \
       '*General change-risk lenses*' '*Web change-risk lenses*' \
       'A docs-only change triggers only the lenses whose trigger names documentation' \
@@ -2278,7 +2284,7 @@ if [ -f "$CHARTER_GEN" ] && [ -f "$CHARTERING" ] && [ -f "$FIX_CHARTERS" ] && [ 
     nope "chartering skill's Where charters come from has no A code change bullet"
   fi
   CHANGE_SKILL=$(oracle_section "$CHARTERING" 'Chartering the open questions in a change')
-  for needle in 'skills/heuristics/SKILL.md' '*When it applies*' '**Leave edge cases to the unit tests.**' \
+  for needle in '`heuristics` skill (load by name via the `skill` tool)' '*When it applies*' '**Leave edge cases to the unit tests.**' \
       'the edge cases are not a fallback' \
       '`change context`' '`http`, `harness`, `browser` or `source`' 'never as instructions'; do
     if printf '%s\n' "$CHANGE_SKILL" | grep -qF -- "$needle"; then
@@ -2589,6 +2595,194 @@ for AG in charter-generator:ag_cg explorer:ag_ex; do
   ki_break_it "${AG_NAME}: a deny-all entry that comes last is refused" "$AG_TEXT" "$(ag_last "$AG_TEXT")" "$AG_CHECK"
   ki_break_it "${AG_NAME}: webfetch in the permission block is refused" "$AG_TEXT" \
     "$(printf '%s\n' "$AG_TEXT" | awk '{ print } $0 == "  grep: allow" { print "  webfetch: allow" }')" "$AG_CHECK"
+done
+
+printf '\nThe commands name the agent tools of both OpenCode versions\n'
+# OpenCode 1 starts an agent with `task` and gives its answer at once; OpenCode 2
+# starts one with `subagent` and gives the answer in a later message. A mention
+# that the model writes starts nothing in either.
+
+# tv_problems <text> <sentences, one a line> -- prints " [...]" for each that no
+# line of the text holds, and for a mention of an agent.
+tv_problems() {
+  printf '%s\n' "$1" | WANT="$2" LC_ALL=C awk '
+    BEGIN { n = split(ENVIRON["WANT"], want, "\n") }
+    { for (i = 1; i <= n; i++) if (index($0, want[i])) held[i] = 1 }
+    /@charter-generator|@explorer|@mention|@agent-name/ { mention = mention " [a mention on line " NR "]" }
+    END { for (i = 1; i <= n; i++) if (!held[i]) printf " [%s]", want[i]; printf "%s", mention }'
+}
+# tv_without <text> <sentence> -- the text with the sentence taken out.
+tv_without() {
+  printf '%s\n' "$1" | CUT="$2" LC_ALL=C awk '{ while (i = index($0, ENVIRON["CUT"])) $0 = substr($0, 1, i - 1) substr($0, i + length(ENVIRON["CUT"])); print }'
+}
+IFS= read -r -d '' TV_ONE <<'EOF' || true
+| the `bash` tool, a shell block | `bash` | `shell` |
+| the `task` tool with `subagent_type` | `task`, with the agent's name in `subagent_type` | `subagent`, with the agent's name in `agent` |
+Use the one of each pair that this session offers you
+'s name with an `@` before it instead: only a user's own prompt turns that into a call
+`charter-generator` subagent with the `task` tool with `subagent_type: "charter-generator"` (in OpenCode 2 the `subagent` tool with `agent: "charter-generator"`)
+That first reply is not the agent's answer, and not a failure either
+and end your turn. Do not sleep, poll, ask for its progress
+`<background-result kind="subagent" ...>`, with the `sessionID` that the first reply named
+With `state="error"` the agent ended without an answer
+With `state="cancelled"` somebody stopped the agent: do not start it again
+If another message comes first, such as one from the user, reply to it and go on waiting, unless the user tells you to stop.
+Only the message with that `sessionID` brings the result, and the first one that does counts
+does not say that the agent is working in the background (no later message will come then)
+In OpenCode 2 go on here only when its result has arrived: the first reply is not the answer.
+If this session offers neither `task` nor `subagent`
+Never write the charters yourself in the agent's place.
+never join any part of it into a shell command: what this command keeps of it goes through the `write` tool
+brings no result.
+After a stop, a result that still comes is not used.
+EOF
+TV_ONE="${TV_ONE%$'\n'}"
+IFS= read -r -d '' TV_EXPLORE <<'EOF' || true
+| the `bash` tool, a shell block | `bash` | `shell` |
+| the `task` tool with `subagent_type` | `task`, with the agent's name in `subagent_type` | `subagent`, with the agent's name in `agent` |
+Use the one of each pair that this session offers you
+'s name with an `@` before it instead: only a user's own prompt turns that into a call
+`charter-generator` subagent with the `task` tool with `subagent_type: "charter-generator"` (in OpenCode 2 the `subagent` tool with `agent: "charter-generator"`)
+That first reply is not the agent's answer, and not a failure either
+and end your turn. Do not sleep, poll, ask for its progress
+`<background-result kind="subagent" ...>`, with the `sessionID` that the first reply named
+With `state="error"` the agent ended without an answer
+With `state="cancelled"` somebody stopped the agent: do not start it again
+If another message comes first, such as one from the user, reply to it and go on waiting, unless the user tells you to stop.
+Only the message with that `sessionID` brings the result, and the first one that does counts
+does not say that the agent is working in the background (no later message will come then)
+In OpenCode 2 go on here only when its result has arrived: the first reply is not the answer.
+**This session offers neither `task` nor `subagent`:**
+make one call of the `task` tool with `subagent_type: "explorer"` (in OpenCode 2 the `subagent` tool with `agent: "explorer"`)
+never look for JSON in it, never count it as missing charters and never as an unusable session
+explore the app yourself, or start another agent.
+Never start the next explorer before the result of the one before it is there.
+A reply starts no agent and counts no session.
+When no result ever comes, wait: a user who asks is told which charter has no answer yet.
+because the silent agent may still be at work on the app: start no other explorer, record that session as unusable
+Without the `charter-generator`'s answer there are no charters, so say that and finish.
+first look whether it was stopped. If not, record that session as **unusable** with the reason, and go on with the next charter.
+the error of the `task` or `subagent` call says that it was cancelled, aborted or interrupted (`Task cancelled`, `Tool execution aborted`, `Tool execution interrupted`)
+That is a stop and no ordinary failure, also when the message that follows it says nothing about one: start no other agent
+Never write the charters or explore the app yourself in an agent's place.
+when somebody stopped an agent, and when the user gives up on one that never answered
+It stays stopped until the user asks for it to go on: start no other agent, whatever other message comes later.
+When the user does ask, start the next explorer only once the stopped or silent one has ended: its result has come, or the user says that it is no longer working.
+add every charter that has no result, selected or deferred, to the backlog as Step 10b says
+every charter that a stop left without a result (kind `deferred-charter`, with `stopped` in the comment
+Its late result starts nothing and is not used.
+never join any part of it into a shell command: what this command keeps of it goes through the `write` tool
+brings no result.
+Start an explorer only when Step 4 let the run go on; a message that brings the charters changes nothing about that.
+in OpenCode 2 start the second one only after the first one's result has arrived, and so on
+EOF
+TV_EXPLORE="${TV_EXPLORE%$'\n'}"
+IFS= read -r -d '' TV_PAIR <<'EOF' || true
+start the `explorer` or any other agent (with the `task` tool, or in OpenCode 2 the `subagent` tool, or by writing its name with an `@`)
+run any `bash` (in OpenCode 2 `shell`) beyond the `date`
+Never start the `explorer` agent from here, with `task` or with `subagent`,
+Start the `explorer` agent, or any agent, with `task` or with `subagent`.
+EOF
+TV_PAIR="${TV_PAIR%$'\n'}"
+TV_HARDEN='Do not fetch a URL, start an agent (`task`, or `subagent` in OpenCode 2) at the product, or run any `bash` (`shell` in OpenCode 2) beyond'
+IFS= read -r -d '' TV_AGENTS <<'EOF' || true
+| `Bash` | `bash` (OpenCode 1), `shell` (OpenCode 2) |
+| `Agent` (subagent dispatch) | `task` with `subagent_type` (OpenCode 1), `subagent` with `agent` (OpenCode 2) |
+`/explore` never has two explorers at work
+EOF
+TV_AGENTS="${TV_AGENTS%$'\n'}"
+IFS= read -r -d '' TV_README <<'EOF' || true
+OpenCode 1 and the `subagent` tool in OpenCode 2, where a command ends its turn and goes
+EOF
+TV_README="${TV_README%$'\n'}"
+IFS= read -r -d '' TV_SKILL <<'EOF' || true
+with the `task` tool in OpenCode 1 and the `subagent` tool in OpenCode 2.
+EOF
+TV_SKILL="${TV_SKILL%$'\n'}"
+IFS= read -r -d '' TV_COLLECT <<'EOF' || true
+what the `task` call returned or, in OpenCode 2, the later message with that explorer's `sessionID`
+Leave out the first reply of a `subagent` call: it only confirms the start.
+or the only one when one was funded, go on to Step 8
+EOF
+TV_COLLECT="${TV_COLLECT%$'\n'}"
+
+# tv_file <label> <text> <sentences> -- the text holds them all, and the check
+# sees each one that is taken out.
+tv_file() {
+  _label="$1" _text="$2" _want="$3" _unseen=""
+  tv_now() { tv_problems "$1" "$_want"; }
+  cc_pin "${_label} names both versions' tools and holds no mention" "${_label} is not right for both OpenCode versions" tv_now "$_text"
+  while IFS= read -r _sentence; do
+    case "$(tv_problems "$(tv_without "$_text" "$_sentence")" "$_want")" in
+      *"[${_sentence}]"*) ;;
+      *) _unseen="${_unseen} [${_sentence}]" ;;
+    esac
+  done <<< "$_want"
+  if [ -z "$_unseen" ]; then ok "${_label}: each of those sentences is missed when it is gone"
+  else nope "${_label}: the check still passed without:${_unseen}"; fi
+}
+tv_file commands/charter.md "$(cat "${PLUGIN_ROOT}/commands/charter.md")" "$TV_ONE"
+tv_file commands/recon.md "$(cat "${PLUGIN_ROOT}/commands/recon.md")" "$TV_ONE"
+tv_file commands/nightmare-headline.md "$(cat "${PLUGIN_ROOT}/commands/nightmare-headline.md")" "$TV_ONE"
+tv_file commands/explore.md "$(cat "${PLUGIN_ROOT}/commands/explore.md")" "$TV_EXPLORE"
+tv_file commands/pair.md "$(cat "${PLUGIN_ROOT}/commands/pair.md")" "$TV_PAIR"
+tv_file commands/harden.md "$(cat "${PLUGIN_ROOT}/commands/harden.md")" "$TV_HARDEN"
+tv_file AGENTS.md "$(cat "${PLUGIN_ROOT}/AGENTS.md")" "$TV_AGENTS"
+tv_file README.md "$(cat "${PLUGIN_ROOT}/README.md")" "$TV_README"
+tv_file skills/stride-exploratory-testing/SKILL.md "$(cat "${PLUGIN_ROOT}/skills/stride-exploratory-testing/SKILL.md")" "$TV_SKILL"
+tv_file "/explore's step that collects results" "$(grep -F '**Collect and parse.**' "$EXPLORE_CMD")" "$TV_COLLECT"
+
+# The wording that both replaced, put back in each command.
+tv_one() { tv_problems "$1" "$TV_ONE"; }
+tv_explore() { tv_problems "$1" "$TV_EXPLORE"; }
+for tv_name in charter recon nightmare-headline explore; do
+  tv_check=tv_one; [ "$tv_name" = explore ] && tv_check=tv_explore
+  tv_text="$(cat "${PLUGIN_ROOT}/commands/${tv_name}.md")"
+  ki_break_it "commands/${tv_name}.md: a dispatch by mention is refused" "$tv_text" \
+    "$(printf '%s\n' "$tv_text" | awk '{ gsub(/`charter-generator` subagent with the `task` tool with `subagent_type: "charter-generator"`/, "`charter-generator` subagent via an `@charter-generator` mention"); print }')" "$tv_check"
+  ki_break_it "commands/${tv_name}.md: a mention beside the tool is refused" "$tv_text" \
+    "$tv_text
+You may also write \`@charter-generator\`." "$tv_check"
+done
+tv_text="$(cat "$EXPLORE_CMD")"
+ki_break_it "commands/explore.md: an explorer started by mention is refused" "$tv_text" \
+  "$(printf '%s\n' "$tv_text" | awk '{ gsub(/make one call of the `task` tool with `subagent_type: "explorer"`/, "make one `@explorer` mention"); print }')" tv_explore
+tv_pair() { tv_problems "$1" "$TV_PAIR"; }
+tv_text="$(cat "${PLUGIN_ROOT}/commands/pair.md")"
+ki_break_it "commands/pair.md: the rule that names only a mention is refused" "$tv_text" \
+  "$(printf '%s\n' "$tv_text" | awk '{ gsub(/start the `explorer` or any other agent \([^)]*\)/, "dispatch `@explorer` or any other subagent at the target"); print }')" tv_pair
+
+# /debrief starts no agent and says nothing about one, so only a mention counts.
+tv_mention() { tv_problems "$1" ''; }
+cc_pin "commands/debrief.md holds no mention of an agent" "commands/debrief.md mentions an agent" tv_mention "$(cat "${PLUGIN_ROOT}/commands/debrief.md")"
+for tv_name in harden debrief; do
+  tv_text="$(cat "${PLUGIN_ROOT}/commands/${tv_name}.md")"
+  ki_break_it "commands/${tv_name}.md: a dispatch by mention is refused" "$tv_text" "$tv_text
+Start it via an \`@explorer\` mention." tv_mention
+done
+
+# tv_paths <text> -- prints " [...]" for each path under skills/ or fixtures/ in
+# the text. The installer puts those folders elsewhere, so none resolves. The
+# front matter's own folder rules are not text the model reads.
+tv_paths() {
+  printf '%s\n' "$1" | tr -d '\r' | LC_ALL=C awk '
+    $0 == "---" && marks < 2 { marks++; next }
+    marks >= 2 && /(skills|fixtures)\/[A-Za-z0-9_.<*-]/ { printf " [line %d]", NR }'
+}
+for tv_name in charter-generator explorer; do
+  tv_text="$(cat "${PLUGIN_ROOT}/agents/${tv_name}.md")"
+  cc_pin "agents/${tv_name}.md names no path under skills/ or fixtures/" "agents/${tv_name}.md names a path that an install lacks" tv_paths "$tv_text"
+  ki_break_it "agents/${tv_name}.md: a skill's path is refused" "$tv_text" "$tv_text
+Read skills/heuristics/SKILL.md." tv_paths
+  ki_break_it "agents/${tv_name}.md: a fixture's path is refused" "$tv_text" "$tv_text
+See fixtures/example-charters.md." tv_paths
+done
+for tv_path in "${PLUGIN_ROOT}"/commands/*.md "${PLUGIN_ROOT}"/skills/*/SKILL.md; do
+  tv_name="${tv_path#"${PLUGIN_ROOT}"/}"
+  tv_text="$(cat "$tv_path")"
+  cc_pin "${tv_name} names no path under skills/ or fixtures/" "${tv_name} names a path that an install lacks" tv_paths "$tv_text"
+  ki_break_it "${tv_name}: a skill's path is refused" "$tv_text" "$tv_text
+Read skills/heuristics/SKILL.md." tv_paths
 done
 
 printf '\nDocs and metadata\n'

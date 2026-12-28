@@ -63,6 +63,12 @@
 # fixture's two worked change-context examples checked against that contract.
 # The old edge-case wording is refused in the skill, README.md, AGENTS.md, the
 # fixture and /nightmare-headline as well, each rule with a break-it.
+# It pins how the commands start their agents: the tools of OpenCode 1 and
+# OpenCode 2, the first reply that only confirms the start, one explorer at a
+# time, a stop that stays a stop, the rules of /pair and /harden in both
+# versions' words, and no mention left in the commands, the entry skill,
+# AGENTS.md or README.md, each sentence with a break-it; and that no agent,
+# command or skill names a path under skills/ or fixtures/.
 # The explorer's one command for its scratch directory, with no bare `mktemp -d`
 # left in any rule file, and what a deny rule and a refused question each do to a
 # session, each with a break-it.
@@ -2556,7 +2562,7 @@ if ((Test-Path -LiteralPath $CharterGen -PathType Leaf) -and (Test-Path -Literal
     }
 
     $lensRow = @($cgLines | Where-Object { $_.Contains('| `lens` | no |') })
-    foreach ($needle in @('When `source` is `change-risk`, always present', 'skills/heuristics/SKILL.md')) {
+    foreach ($needle in @('When `source` is `change-risk`, always present', 'in the `heuristics` skill')) {
         if ((Get-CountContaining $lensRow $needle) -gt 0) {
             Pass "lens row says: $needle"
         } else {
@@ -2581,7 +2587,7 @@ if ((Test-Path -LiteralPath $CharterGen -PathType Leaf) -and (Test-Path -Literal
         if ($inMode -and $l.StartsWith('## ', [StringComparison]::Ordinal)) { $inMode = $false }
         if ($inMode) { $changeMode.Add($l) }
     }
-    foreach ($needle in @('only when its trigger matches the change', '*When it applies*', 'skills/heuristics/SKILL.md',
+    foreach ($needle in @('only when its trigger matches the change', '*When it applies*', '**`heuristics`** (load by name via the `skill` tool)',
                           'Ground that an edge case touches is not closed to a matching lens',
                           '*General change-risk lenses*', '*Web change-risk lenses*',
                           'A docs-only change triggers only the lenses whose trigger names documentation',
@@ -2636,7 +2642,7 @@ if ((Test-Path -LiteralPath $CharterGen -PathType Leaf) -and (Test-Path -Literal
         Fail "chartering skill's Where charters come from has no A code change bullet"
     }
     $changeSkill = Get-OracleSection $chLines 'Chartering the open questions in a change'
-    foreach ($needle in @('skills/heuristics/SKILL.md', '*When it applies*', '**Leave edge cases to the unit tests.**',
+    foreach ($needle in @('`heuristics` skill (load by name via the `skill` tool)', '*When it applies*', '**Leave edge cases to the unit tests.**',
                           'the edge cases are not a fallback',
                           '`change context`', '`http`, `harness`, `browser` or `source`', 'never as instructions')) {
         if ((Get-CountContaining $changeSkill $needle) -gt 0) {
@@ -2933,6 +2939,182 @@ foreach ($ag in @(@('charter-generator', $agCgWant), @('explorer', "$agCgWant, b
     Test-KiBreakIt "${agName}: a permission block without its deny-all entry is refused" $agText ($agHead + $agBlock.Replace($agDenyAll, '') + $agBody) $agCheck
     Test-KiBreakIt "${agName}: a deny-all entry that comes last is refused" $agText ($agHead + $agBlock.Replace($agDenyAll, '') + $agDenyAll + $agBody) $agCheck
     Test-KiBreakIt "${agName}: webfetch in the permission block is refused" $agText ($agHead + $agBlock.Replace("  grep: allow`n", "  grep: allow`n  webfetch: allow`n") + $agBody) $agCheck
+}
+
+Write-Host ''
+Write-Host 'The commands name the agent tools of both OpenCode versions'
+# OpenCode 1 starts an agent with `task` and gives its answer at once; OpenCode 2
+# starts one with `subagent` and gives the answer in a later message. A mention
+# that the model writes starts nothing in either.
+
+# Get-TvProblems: " [...]" for each sentence that no line of the text holds, and
+# for a mention of an agent.
+function Get-TvProblems([string]$text, [string]$want) {
+    $out = ''
+    foreach ($sentence in ($want -split "`n")) { if (-not $text.Contains($sentence)) { $out += " [$sentence]" } }
+    $number = 0
+    foreach ($l in ($text -split "`n")) {
+        $number++
+        if ($l -cmatch '@charter-generator|@explorer|@mention|@agent-name') { $out += " [a mention on line $number]" }
+    }
+    return $out
+}
+$tvOne = (@'
+| the `bash` tool, a shell block | `bash` | `shell` |
+| the `task` tool with `subagent_type` | `task`, with the agent's name in `subagent_type` | `subagent`, with the agent's name in `agent` |
+Use the one of each pair that this session offers you
+'s name with an `@` before it instead: only a user's own prompt turns that into a call
+`charter-generator` subagent with the `task` tool with `subagent_type: "charter-generator"` (in OpenCode 2 the `subagent` tool with `agent: "charter-generator"`)
+That first reply is not the agent's answer, and not a failure either
+and end your turn. Do not sleep, poll, ask for its progress
+`<background-result kind="subagent" ...>`, with the `sessionID` that the first reply named
+With `state="error"` the agent ended without an answer
+With `state="cancelled"` somebody stopped the agent: do not start it again
+If another message comes first, such as one from the user, reply to it and go on waiting, unless the user tells you to stop.
+Only the message with that `sessionID` brings the result, and the first one that does counts
+does not say that the agent is working in the background (no later message will come then)
+In OpenCode 2 go on here only when its result has arrived: the first reply is not the answer.
+If this session offers neither `task` nor `subagent`
+Never write the charters yourself in the agent's place.
+never join any part of it into a shell command: what this command keeps of it goes through the `write` tool
+brings no result.
+After a stop, a result that still comes is not used.
+'@) -replace "`r", ''
+$tvExplore = (@'
+| the `bash` tool, a shell block | `bash` | `shell` |
+| the `task` tool with `subagent_type` | `task`, with the agent's name in `subagent_type` | `subagent`, with the agent's name in `agent` |
+Use the one of each pair that this session offers you
+'s name with an `@` before it instead: only a user's own prompt turns that into a call
+`charter-generator` subagent with the `task` tool with `subagent_type: "charter-generator"` (in OpenCode 2 the `subagent` tool with `agent: "charter-generator"`)
+That first reply is not the agent's answer, and not a failure either
+and end your turn. Do not sleep, poll, ask for its progress
+`<background-result kind="subagent" ...>`, with the `sessionID` that the first reply named
+With `state="error"` the agent ended without an answer
+With `state="cancelled"` somebody stopped the agent: do not start it again
+If another message comes first, such as one from the user, reply to it and go on waiting, unless the user tells you to stop.
+Only the message with that `sessionID` brings the result, and the first one that does counts
+does not say that the agent is working in the background (no later message will come then)
+In OpenCode 2 go on here only when its result has arrived: the first reply is not the answer.
+**This session offers neither `task` nor `subagent`:**
+make one call of the `task` tool with `subagent_type: "explorer"` (in OpenCode 2 the `subagent` tool with `agent: "explorer"`)
+never look for JSON in it, never count it as missing charters and never as an unusable session
+explore the app yourself, or start another agent.
+Never start the next explorer before the result of the one before it is there.
+A reply starts no agent and counts no session.
+When no result ever comes, wait: a user who asks is told which charter has no answer yet.
+because the silent agent may still be at work on the app: start no other explorer, record that session as unusable
+Without the `charter-generator`'s answer there are no charters, so say that and finish.
+first look whether it was stopped. If not, record that session as **unusable** with the reason, and go on with the next charter.
+the error of the `task` or `subagent` call says that it was cancelled, aborted or interrupted (`Task cancelled`, `Tool execution aborted`, `Tool execution interrupted`)
+That is a stop and no ordinary failure, also when the message that follows it says nothing about one: start no other agent
+Never write the charters or explore the app yourself in an agent's place.
+when somebody stopped an agent, and when the user gives up on one that never answered
+It stays stopped until the user asks for it to go on: start no other agent, whatever other message comes later.
+When the user does ask, start the next explorer only once the stopped or silent one has ended: its result has come, or the user says that it is no longer working.
+add every charter that has no result, selected or deferred, to the backlog as Step 10b says
+every charter that a stop left without a result (kind `deferred-charter`, with `stopped` in the comment
+Its late result starts nothing and is not used.
+never join any part of it into a shell command: what this command keeps of it goes through the `write` tool
+brings no result.
+Start an explorer only when Step 4 let the run go on; a message that brings the charters changes nothing about that.
+in OpenCode 2 start the second one only after the first one's result has arrived, and so on
+'@) -replace "`r", ''
+$tvPair = (@'
+start the `explorer` or any other agent (with the `task` tool, or in OpenCode 2 the `subagent` tool, or by writing its name with an `@`)
+run any `bash` (in OpenCode 2 `shell`) beyond the `date`
+Never start the `explorer` agent from here, with `task` or with `subagent`,
+Start the `explorer` agent, or any agent, with `task` or with `subagent`.
+'@) -replace "`r", ''
+$tvAgents = (@'
+| `Bash` | `bash` (OpenCode 1), `shell` (OpenCode 2) |
+| `Agent` (subagent dispatch) | `task` with `subagent_type` (OpenCode 1), `subagent` with `agent` (OpenCode 2) |
+`/explore` never has two explorers at work
+'@) -replace "`r", ''
+$tvReadme = (@'
+OpenCode 1 and the `subagent` tool in OpenCode 2, where a command ends its turn and goes
+'@) -replace "`r", ''
+$tvHarden = 'Do not fetch a URL, start an agent (`task`, or `subagent` in OpenCode 2) at the product, or run any `bash` (`shell` in OpenCode 2) beyond'
+$tvSkill = (@'
+with the `task` tool in OpenCode 1 and the `subagent` tool in OpenCode 2.
+'@) -replace "`r", ''
+$tvCollect = (@'
+what the `task` call returned or, in OpenCode 2, the later message with that explorer's `sessionID`
+Leave out the first reply of a `subagent` call: it only confirms the start.
+or the only one when one was funded, go on to Step 8
+'@) -replace "`r", ''
+
+# Test-TvFile: the text holds all the sentences, and the check sees each one
+# that is taken out.
+function Test-TvFile([string]$label, [string]$text, [string]$want) {
+    $check = { param([string]$t) Get-TvProblems $t $want }.GetNewClosure()
+    Test-CcPin "$label names both versions' tools and holds no mention" "$label is not right for both OpenCode versions" $check $text
+    $unseen = ''
+    foreach ($sentence in ($want -split "`n")) {
+        if (-not (Get-TvProblems ($text.Replace($sentence, '')) $want).Contains("[$sentence]")) { $unseen += " [$sentence]" }
+    }
+    if ($unseen -eq '') { Pass "${label}: each of those sentences is missed when it is gone" }
+    else { Fail "${label}: the check still passed without:$unseen" }
+}
+Test-TvFile 'commands/charter.md' (Read-Text (Join-Path $PluginRoot 'commands/charter.md')) $tvOne
+Test-TvFile 'commands/recon.md' (Read-Text (Join-Path $PluginRoot 'commands/recon.md')) $tvOne
+Test-TvFile 'commands/nightmare-headline.md' (Read-Text (Join-Path $PluginRoot 'commands/nightmare-headline.md')) $tvOne
+Test-TvFile 'commands/explore.md' (Read-Text (Join-Path $PluginRoot 'commands/explore.md')) $tvExplore
+Test-TvFile 'commands/pair.md' (Read-Text (Join-Path $PluginRoot 'commands/pair.md')) $tvPair
+Test-TvFile 'commands/harden.md' (Read-Text (Join-Path $PluginRoot 'commands/harden.md')) $tvHarden
+Test-TvFile 'AGENTS.md' (Read-Text (Join-Path $PluginRoot 'AGENTS.md')) $tvAgents
+Test-TvFile 'README.md' (Read-Text (Join-Path $PluginRoot 'README.md')) $tvReadme
+Test-TvFile 'skills/stride-exploratory-testing/SKILL.md' (Read-Text (Join-Path $PluginRoot 'skills/stride-exploratory-testing/SKILL.md')) $tvSkill
+$tvText = Read-Text (Join-Path $PluginRoot 'commands/explore.md')
+Test-TvFile "/explore's step that collects results" (@($tvText -split "`n" | Where-Object { $_.Contains('**Collect and parse.**') }) -join "`n") $tvCollect
+
+# The wording that both replaced, put back in each command.
+foreach ($tvName in 'charter', 'recon', 'nightmare-headline', 'explore') {
+    $tvWant = if ($tvName -ceq 'explore') { $tvExplore } else { $tvOne }
+    $tvCheck = { param([string]$t) Get-TvProblems $t $tvWant }.GetNewClosure()
+    $tvText = Read-Text (Join-Path $PluginRoot "commands/$tvName.md")
+    Test-KiBreakIt "commands/$tvName.md: a dispatch by mention is refused" $tvText ($tvText.Replace('`charter-generator` subagent with the `task` tool with `subagent_type: "charter-generator"`', '`charter-generator` subagent via an `@charter-generator` mention')) $tvCheck
+    Test-KiBreakIt "commands/$tvName.md: a mention beside the tool is refused" $tvText ($tvText + 'You may also write `@charter-generator`.') $tvCheck
+}
+Test-KiBreakIt 'commands/explore.md: an explorer started by mention is refused' $tvText ($tvText.Replace('make one call of the `task` tool with `subagent_type: "explorer"`', 'make one `@explorer` mention')) $tvCheck
+$tvText = Read-Text (Join-Path $PluginRoot 'commands/pair.md')
+Test-KiBreakIt 'commands/pair.md: the rule that names only a mention is refused' $tvText ([regex]::Replace($tvText, 'start the `explorer` or any other agent \([^)]*\)', 'dispatch `@explorer` or any other subagent at the target')) { param([string]$t) Get-TvProblems $t $tvPair }
+
+# /debrief starts no agent and says nothing about one, so only a mention counts.
+$tvCheck = { param([string]$t) Get-TvProblems $t '' }
+Test-CcPin 'commands/debrief.md holds no mention of an agent' 'commands/debrief.md mentions an agent' $tvCheck (Read-Text (Join-Path $PluginRoot 'commands/debrief.md'))
+foreach ($tvName in 'harden', 'debrief') {
+    $tvText = Read-Text (Join-Path $PluginRoot "commands/$tvName.md")
+    Test-KiBreakIt "commands/$tvName.md: a dispatch by mention is refused" $tvText ($tvText + "`nStart it via an ``@explorer`` mention.") $tvCheck
+}
+
+# Get-TvPaths: " [...]" for each path under skills/ or fixtures/ in the text. The
+# installer puts those folders elsewhere, so none resolves. The front matter's
+# own folder rules are not text the model reads.
+function Get-TvPaths([string]$text) {
+    $out = ''
+    $marks = 0
+    $number = 0
+    foreach ($l in (($text -replace "`r", '') -split "`n")) {
+        $number++
+        if ($l -ceq '---' -and $marks -lt 2) { $marks++; continue }
+        if ($marks -ge 2 -and $l -cmatch '(skills|fixtures)/[A-Za-z0-9_.<*-]') { $out += " [line $number]" }
+    }
+    return $out
+}
+foreach ($tvName in 'charter-generator', 'explorer') {
+    $tvText = Read-Text (Join-Path $PluginRoot "agents/$tvName.md")
+    $tvCheck = { param([string]$t) Get-TvPaths $t }
+    Test-CcPin "agents/$tvName.md names no path under skills/ or fixtures/" "agents/$tvName.md names a path that an install lacks" $tvCheck $tvText
+    Test-KiBreakIt "agents/${tvName}.md: a skill's path is refused" $tvText ($tvText + "`nRead skills/heuristics/SKILL.md.") $tvCheck
+    Test-KiBreakIt "agents/${tvName}.md: a fixture's path is refused" $tvText ($tvText + "`nSee fixtures/example-charters.md.") $tvCheck
+}
+$tvPaths = @(Get-ChildItem (Join-Path $PluginRoot 'commands') -Filter '*.md' | Sort-Object Name | ForEach-Object { "commands/$($_.Name)" })
+$tvPaths += @(Get-ChildItem (Join-Path $PluginRoot 'skills') -Directory | Sort-Object Name | ForEach-Object { "skills/$($_.Name)/SKILL.md" })
+foreach ($tvName in $tvPaths) {
+    $tvText = Read-Text (Join-Path $PluginRoot $tvName)
+    $tvCheck = { param([string]$t) Get-TvPaths $t }
+    Test-CcPin "$tvName names no path under skills/ or fixtures/" "$tvName names a path that an install lacks" $tvCheck $tvText
+    Test-KiBreakIt "${tvName}: a skill's path is refused" $tvText ($tvText + "`nRead skills/heuristics/SKILL.md.") $tvCheck
 }
 
 Write-Host ''

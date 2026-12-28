@@ -176,7 +176,7 @@ async function work(tested: Case, install: Install, opencode: Pick<OpenCode, "wo
     const limit = AbortSignal.timeout(context.limits.case);
     let permissions: string[];
     try {
-      permissions = await opencode.work(project, tested.command, tested.args, playing, AbortSignal.any([context.signal, limit]));
+      permissions = await opencode.work(project, tested.command, tested.args, playing, AbortSignal.any([context.signal, limit]), tested.types);
     } catch (error) {
       context.signal.throwIfAborted();
       const reason = limit.aborted ? "the case did not finish within its time limit" : (error as Error).message;

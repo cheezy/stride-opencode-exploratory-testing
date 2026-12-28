@@ -88,7 +88,7 @@ Match the user's request to the right destination. The orchestrator frames and r
 | Close out a session and produce a structured debrief | **`/debrief`** command |
 | Turn a session's findings into regression checks / "make sure this bug can't come back" | **`/harden`** command |
 
-Two subagents support the commands rather than being invoked directly: **`charter-generator`** (turns a target + risk into candidate charters) and **`explorer`** (executes a charter's exploration loop and reports findings). Reach for the commands above; they dispatch these agents (via `@mention`) for you.
+Two subagents support the commands rather than being invoked directly: **`charter-generator`** (turns a target + risk into candidate charters) and **`explorer`** (executes a charter's exploration loop and reports findings). Reach for the commands above; they start these agents for you, with the `task` tool in OpenCode 1 and the `subagent` tool in OpenCode 2.
 
 ## Doctrine, and the supplementary lenses
 
