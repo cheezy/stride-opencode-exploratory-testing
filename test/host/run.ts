@@ -8,11 +8,11 @@
 // commands in both pinned releases, against a model and an app on 127.0.0.1. It
 // uses no account and none of the user's settings, and it stops and removes
 // everything it made.
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { startAppServer, type AppServer } from "./app-server";
-import { casesOf, LISTED, makeProject, problemsOf, REPO, run, SHELLS, type Case, type Install, type Shell } from "./cases";
+import { casesOf, LISTED, makeProject, problemsOf, REPO, run, runArgs, runCases, scratchIn, SHELLS, type Case, type Install, type Shell } from "./cases";
 import { addressIn, connect, PASSWORD_ENV, type Kind, type OpenCode } from "./drive";
 import { startModelServer, type ModelServer, type Playing } from "./model-server";
 import { launch, ProcessTracker } from "./processes";
@@ -65,6 +65,7 @@ export const CHECKS = {
   starts: (host: Host) => `${host}: OpenCode starts`,
   lists: (host: Host, { install }: Pick<Server, "install">) => `${host}: OpenCode lists the seven commands, both agents and the six skills after a ${install} install`,
   works: (host: Host, { shell }: Pick<Server, "shell">, { name }: Pick<Case, "name">) => `${host} ${shell}: ${name}`,
+  alone: (host: Host, { name }: Pick<Case, "name">) => `${host} run: ${name}`,
   outside: (host: Host) => `${host}: nothing calls an address outside this machine`,
 };
 
@@ -75,7 +76,7 @@ const checksOn = (host: Host, server: Server) => [
 
 /** The names of all checks of a whole run. */
 export const allChecks = () =>
-  HOSTS.flatMap((host) => [CHECKS.starts(host), ...SERVERS.flatMap((server) => checksOn(host, server)), CHECKS.outside(host)]);
+  HOSTS.flatMap((host) => [CHECKS.starts(host), ...SERVERS.flatMap((server) => checksOn(host, server)), ...runCases(host).map((tested) => CHECKS.alone(host, tested)), CHECKS.outside(host)]);
 
 /** True only when every check was made and passed: a check that is missing did not pass. */
 export const allPassed = (checks: Check[]) =>
@@ -166,11 +167,11 @@ function told(action: NonNullable<Playing["pending"]>): string {
 }
 
 /** Works one case in a project of its own, and says what was wrong. */
-async function work(tested: Case, install: Install, opencode: OpenCode, model: ModelServer, app: AppServer, env: Record<string, string>, root: string, context: Context) {
+async function work(tested: Case, install: Install, opencode: Pick<OpenCode, "work">, model: ModelServer, app: AppServer, env: Record<string, string>, root: string, context: Context) {
   const project = join(root, tested.key);
   let playing: Playing | undefined;
   try {
-    makeProject(project, env, () => install === "project" && installInto(project, context.host, env));
+    makeProject(project, env, () => install === "project" && installInto(project, context.host, env), tested.settings?.(project));
     playing = model.play(tested.play(project, app));
     const limit = AbortSignal.timeout(context.limits.case);
     let permissions: string[];
@@ -182,7 +183,7 @@ async function work(tested: Case, install: Install, opencode: OpenCode, model: M
       return { problems: [reason, ...playing.problems], playing };
     }
     const git = (...args: string[]) => run("git", args, project, env);
-    return { problems: problemsOf(tested, { host: context.host, playing, permissions, app, project, git }), playing };
+    return { problems: problemsOf(tested, { host: context.host, playing, permissions, scratch: scratchIn(join(root, "t/opencode")), app, project, git }), playing };
   } catch (error) {
     context.signal.throwIfAborted();
     return { problems: [(error as Error).message], playing };
@@ -205,6 +206,12 @@ async function serve(program: string, server: Server, folders: Folders, context:
   let failure: string | undefined;
   try {
     const env = childEnv(folders, outside.url, shell === "zsh" ? find(SHELLS.zsh) : SHELLS.bash);
+    // As on a Mac, where TMPDIR goes through the link /var and ends with a slash.
+    if (shell === "zsh") {
+      const link = join(folders.root, "linked");
+      symlinkSync(folders.root, link);
+      env.TMPDIR = `${link}/t/`;
+    }
     writeConfig(host, folders, hostConfig(host, model.url));
     if (install === "global") {
       run("/bin/bash", [join(REPO, "install.sh"), "--global"], folders.start, env);
@@ -246,6 +253,35 @@ async function serve(program: string, server: Server, folders: Folders, context:
   return outside.calls;
 }
 
+/** Works the cases of `opencode run`, each with a program of its own. Gives the outside calls it saw. */
+async function alone(program: string, folders: Folders, context: Context): Promise<string[]> {
+  const { host, limits, tracker, report, casesEach } = context;
+  const model = startModelServer(host);
+  const app = startAppServer();
+  const outside = await startOutsideRecorder();
+  try {
+    const env = childEnv(folders, outside.url, SHELLS.bash);
+    writeConfig(host, folders, hostConfig(host, model.url));
+    for (const tested of runCases(host).slice(0, casesEach)) {
+      const logFile = join(folders.root, `${tested.key}.log`);
+      const runner: Pick<OpenCode, "work"> = {
+        async work(project, _command, _args, playing, until) {
+          // `until` ends with the case's own limit, before this one.
+          const { code } = await launch([program, ...runArgs(host, tested)], { cwd: project, env, logFile, limitMs: limits.server, signal: until, tracker });
+          if (code !== 0) throw new Error(`opencode run ended with ${code}`);
+          if (!playing.finished) throw new Error("opencode run ended before the script was at its end");
+          return [];
+        },
+      };
+      const { problems, playing } = await work(tested, "project", runner, model, app, env, folders.root, context);
+      report(CHECKS.alone(host, tested), problems, playing && `${trace(playing)}\n${readLogs(folders, logFile).slice(-3000)}`);
+    }
+  } finally {
+    await Promise.all([model.stop(), app.stop(), outside.stop()]);
+  }
+  return outside.calls;
+}
+
 /** All checks of one version. */
 async function testHost(release: Release, dir: string, context: Context): Promise<void> {
   const { host, signal, report } = context;
@@ -261,6 +297,7 @@ async function testHost(release: Release, dir: string, context: Context): Promis
   for (const [i, server] of SERVERS.entries()) {
     for (const call of await serve(program, server, makeFolders(join(dir, String(i))), context)) calls.add(call);
   }
+  for (const call of await alone(program, makeFolders(join(dir, "a")), context)) calls.add(call);
   report(CHECKS.outside(host), [...calls].map((call) => `something tried to reach ${call}`));
 }
 

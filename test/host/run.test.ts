@@ -9,7 +9,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { SEEN, startAppServer } from "./app-server";
-import { blockWith, casesOf, dispatchProblems, firstDifference, LISTED, makeProject, problemsOf, quoted, reportCommand, run, shell, shellBlocks, type Case, type Left } from "./cases";
+import { blockWith, casesOf, dispatchProblems, firstDifference, LISTED, makeProject, problemsOf, quoted, reportCommand, run, runArgs, runCases, shell, shellBlocks, type Case, type Left } from "./cases";
 import { addressIn } from "./drive";
 import { agentMark, startModelServer, toolCall, type Action, type AgentPlay, type ModelServer, type Playing, type Script } from "./model-server";
 import { lostItsParent, ProcessTracker } from "./processes";
@@ -487,13 +487,23 @@ test("no case's key is part of another's or of a command's text, so each request
   const texts = LISTED.command.map((name) => readFileSync(join(import.meta.dir, `../../commands/${name}.md`), "utf8")).join("\n");
   for (const host of HOSTS) {
     for (const [name, install] of [["bash", "project"], ["zsh", "project"], ["bash", "global"]] as const) {
-      const keys = casesOf(host, name, install).map(({ key }) => key);
+      const keys = [...casesOf(host, name, install), ...runCases(host)].map(({ key }) => key);
       for (const key of keys) {
         expect(keys.filter((other) => other.includes(key))).toEqual([key]);
         expect(texts).not.toContain(key);
       }
     }
   }
+});
+
+test("opencode run gets the command's name in OpenCode 1 and its text in OpenCode 2", () => {
+  const args = "a \"b\" & $& $1";
+  expect(runArgs("V1", { command: "explore", args })).toEqual(["run", "--command", "explore", args]);
+  const [run, alone, text, ...more] = runArgs("V2", { command: "explore", args });
+  expect([run, alone, more]).toEqual(["run", "--standalone", []]);
+  expect(text).toContain(args);
+  expect(text).not.toContain("$ARGUMENTS");
+  expect(text).not.toStartWith("---");
 });
 
 test("every command has a case, and only OpenCode 2 has the one for the wait", () => {
@@ -514,8 +524,8 @@ test("what an install must give is what this checkout holds", () => {
 describe("a case", () => {
   const tested: Case = { name: "n", key: "k", command: "recon", args: "a \"b\" & $& $1", play: () => ({ key: "k", *main() { return "done"; } }), check: () => ["its own check"] };
   const received = readFileSync(join(import.meta.dir, "../../commands/recon.md"), "utf8").replace(/^---\n[\s\S]*?\n---\n/, "").trim().replaceAll("$ARGUMENTS", () => tested.args);
-  const left = (over: Partial<Playing>, permissions: string[] = []) =>
-    ({ host: "V1", permissions, playing: { received, steps: [], agents: [], problems: [], waited: false, finished: true, ...over } }) as unknown as Left;
+  const left = (over: Partial<Playing>, permissions: string[] = [], scratch: string[] = []) =>
+    ({ host: "V1", permissions, scratch, playing: { received, steps: [], agents: [], problems: [], waited: false, finished: true, ...over } }) as unknown as Left;
 
   test("has only its own check's problems when the command came whole", () => {
     expect(problemsOf(tested, left({}))).toEqual(["its own check"]);
@@ -531,10 +541,13 @@ describe("a case", () => {
     expect(problemsOf(tested, left(over)).join("\n")).toContain(problem);
   });
 
-  test("is wrong when OpenCode asked for leave, except for what the case names", () => {
+  test("is wrong when OpenCode asked for leave", () => {
     const asked = left({}, ["external_directory /tmp/*", "bash rm"]);
     expect(problemsOf(tested, asked)).toEqual(["OpenCode asked for leave: external_directory /tmp/*", "OpenCode asked for leave: bash rm", "its own check"]);
-    expect(problemsOf({ ...tested, mayAsk: /^external_directory / }, asked)).toEqual(["OpenCode asked for leave: bash rm", "its own check"]);
+  });
+
+  test("is wrong when a scratch folder is still there", () => {
+    expect(problemsOf(tested, left({}, [], ["explore.a1b2c3"])).join("\n")).toContain("explore.a1b2c3");
   });
 
   test("names the first line that is not there", () => {
@@ -545,8 +558,9 @@ describe("a case", () => {
     const project = join(files, "project");
     const env = childEnv(makeFolders(join(files, "root")), "http://127.0.0.1:9", "/bin/sh");
     makeProject(project, env, () => writeFileSync(join(project, "installed.md"), "a"));
+    expect(existsSync(join(project, "opencode.json"))).toBe(false);
     expect(run("git", ["status", "--porcelain"], project, env)).toBe("");
-    expect(run("git", ["ls-files"], project, env)).toBe("installed.md\nreadme.txt\n");
+    expect(run("git", ["ls-files"], project, env)).toBe(".gitignore\ninstalled.md\nreadme.txt\n");
   });
 });
 
@@ -673,18 +687,19 @@ describe("the releases", () => {
 describe("a run", () => {
   test("a run that passes its time limit is stopped, reported as failed and leaves no process behind", async () => {
     const body = `echo $$ >> ${pidFile()}\n${leaveBehind()}\nsleep 300 & echo $! >> ${pidFile()}\nwait`;
-    const { passed, output } = await runMain({ releaseFor: stubs(body), limits: { start: 700 } });
+    const { passed, output } = await runMain({ releaseFor: stubs(body), limits: { start: 700, case: 700 } });
     expect(passed).toBe(false);
     expect(output).toContain("OpenCode did not start its server within its time limit and was stopped");
     expect(output).toContain("The host test FAILED");
-    // Three processes of each of the three servers of both versions.
-    expect(pids()).toHaveLength(18);
+    for (const tested of runCases("V1")) expect(output).toContain(`FAIL  ${CHECKS.alone("V1", tested)}\n        the case did not finish within its time limit`);
+    // Three processes of each of the three servers and the two `opencode run` of both versions.
+    expect(pids()).toHaveLength(30);
     expect(pids().filter(alive)).toEqual([]);
     expect(readdirSync(work)).toEqual([]);
   });
 
   test("a server that goes past its own limit is stopped too", async () => {
-    const { passed, output } = await runMain({ releaseFor: stubs("sleep 300"), limits: { server: 500 } });
+    const { passed, output } = await runMain({ releaseFor: stubs("sleep 300"), limits: { server: 500, case: 500 } });
     expect(passed).toBe(false);
     expect(output).toContain("OpenCode's server did not finish within its time limit and was stopped");
     expect(readdirSync(work)).toEqual([]);
@@ -718,6 +733,7 @@ describe("a run", () => {
     expect(passed).toBe(false);
     expect(output).toContain("OpenCode's server ended by itself with 6");
     expect(output).toContain("no config");
+    for (const tested of runCases("V1")) expect(output).toContain(`FAIL  ${CHECKS.alone("V1", tested)}\n        opencode run ended with 6`);
     const [first] = casesOf("V1", "zsh", "project");
     expect(output).toContain(`FAIL  ${CHECKS.works("V2", { shell: "zsh" }, first)}`);
   });
@@ -771,7 +787,7 @@ describe("a run", () => {
   test("a process the run did not start is left alone, as the user's own OpenCode", async () => {
     const other = spawn("sleep", ["300"], { detached: true, stdio: "ignore" });
     try {
-      await runMain({ releaseFor: stubs(`${leaveBehind()}\nsleep 300`), limits: { start: 500 } });
+      await runMain({ releaseFor: stubs(`${leaveBehind()}\nsleep 300`), limits: { start: 500, case: 500 } });
       expect(alive(other.pid!)).toBe(true);
     } finally {
       other.kill("SIGKILL");
@@ -784,7 +800,7 @@ describe("a run", () => {
     writeFileSync(join(beside, "opencode"), "#!/bin/sh\nsleep 300\n", { mode: 0o755 });
     const other = spawn(join(beside, "opencode"), ["serve"], { cwd: beside, detached: true, stdio: "ignore" });
     try {
-      await runMain({ releaseFor: stubs("sleep 300"), limits: { start: 500 } });
+      await runMain({ releaseFor: stubs("sleep 300"), limits: { start: 500, case: 500 } });
       expect(alive(other.pid!)).toBe(true);
     } finally {
       process.kill(-other.pid!, "SIGKILL");

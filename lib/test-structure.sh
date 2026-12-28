@@ -61,6 +61,9 @@
 # fixture's two worked change-context examples checked against that contract.
 # The old edge-case wording is refused in the skill, README.md, AGENTS.md, the
 # fixture and /nightmare-headline as well, each rule with a break-it.
+# The explorer's one command for its scratch directory, with no bare `mktemp -d`
+# left in any rule file, and what a deny rule and a refused question each do to a
+# session, each with a break-it.
 # An app-neutrality scan keeps one app's names,
 # helpers and task identifiers out of every rule file.
 #
@@ -386,7 +389,7 @@ if [ -f "$EXPLORER" ] && [ -f "$EXPLORE_CMD" ] && [ -f "$HEUR" ]; then
     'every file you write yourself goes through `bash`' \
     'The one file meant to outlive the session is the report at `EXPLORATORY_REPORT_PATH`' \
     'counts as one you created too' \
-    'a single `mktemp -d` directory you make during setup' \
+    'the single scratch directory you make during setup' \
     'do not launch the background process at all' \
     'a `blocked` result, the probe budget spent, the tool-call ceiling reached, a timeout' \
     '**Never stop or delete what you did not create**' \
@@ -398,7 +401,7 @@ if [ -f "$EXPLORER" ] && [ -f "$EXPLORE_CMD" ] && [ -f "$HEUR" ]; then
     '**Open a credential file only for a value the dispatch names, and never read one whole.**' \
     '`.stride_auth.md`' \
     'names all three of: the file, the exact key or variable you need, and why this charter needs it' \
-    'a mode-600 file inside your `mktemp -d` directory' \
+    'a mode-600 file inside your scratch directory' \
     'The value never goes into the findings' \
     'Only the caller-supplied test-account pointer can name a value' \
     'credential files opened only for a named value')
@@ -1723,7 +1726,7 @@ HARNESS_NEEDLES=(
   'write each probe file with one `bash` command, in the same form as the report write'
   'The one exception is a probe file under a declared `PROBE_DIR`'
   'apart from probe files under a declared `PROBE_DIR`'
-  'an unattended session cannot answer an ask'
+  'An `ask` is a question to the person, never to you'
   "a tool's own auth or token file"
   'A line counts only when it starts with the name, and only on the same terms as the test-account pointer'
   'close each probe heredoc with a word made fresh for that write'
@@ -2475,6 +2478,81 @@ if [ "${#NEUTRAL_FILES[@]}" -gt 0 ]; then
   fi
 else
   nope "app-neutrality scan found no rule files"
+fi
+
+printf '\nThe explorer makes its scratch directory where OpenCode asks nothing\n'
+SCRATCH_ENV="${PLUGIN_ROOT}/docs/project-environment.md"
+
+# sd_bare <text> -- prints " [mktemp -d<rest>]" for each `mktemp -d` that is
+# neither of the two commands the explorer is told to use.
+sd_bare() {
+  printf '%s\n' "$1" | LC_ALL=C awk '
+    { s = $0
+      while ((i = index(s, "mktemp -d")) > 0) {
+        s = substr(s, i + 9)
+        if (index(s, " \"$T/explore.XXXXXX\"") != 1 && index(s, " \047<PROBE_DIR>/explore.XXXXXX\047") != 1)
+          printf " [mktemp -d%s]", substr(s, 1, 40)
+      } }'
+}
+SD_NEEDLES=(
+  'Put every scratch file in the single scratch directory you make during setup with the command below'
+  'Make the scratch directory with this command and no other.'
+  'T="${TMPDIR:-${TMP:-${TEMP:-/tmp}}}"; T="${T%/}/opencode"'
+  '[ -L "$T" ] || mkdir -p -m 700 -- "$T"'
+  '[ -d "$T" ] && [ ! -L "$T" ] && [ -O "$T" ] && chmod -- go-w "$T" && mktemp -d "$T/explore.XXXXXX"'
+  'do not make a scratch directory anywhere else'
+  'never put it on your list and never remove it, only the `explore.` directory inside it'
+  "mktemp -d '<PROBE_DIR>/explore.XXXXXX'"
+  'One that a `deny` rule refuses comes back to you as an error'
+  'OpenCode 1 ends your session at that call and your findings are lost'
+)
+sd_explorer() {
+  ki_missing "$1" "${SD_NEEDLES[@]}"
+  sd_bare "$1"
+  case "$1" in *'cannot answer an ask'*) printf ' [stale: cannot answer an ask]' ;; esac
+}
+SD_README=(
+  '**What a permission rule does to a session.**'
+  '**`deny`** refuses that one call.'
+  'answer is no, OpenCode 1 ends the whole session at that call and its findings are'
+  'write `deny` and not `ask`'
+)
+sd_readme() {
+  ki_missing "$1" "${SD_README[@]}"
+  sd_bare "$1"
+  case "$1" in *'runs the session without the harness'*) printf ' [stale: runs the session without the harness]' ;; esac
+}
+
+if [ -f "$EXPLORER" ] && [ -f "$SCRATCH_ENV" ]; then
+  SD_TEXT="$(cat "$EXPLORER")"
+  SD_README_TEXT="$(cat "${PLUGIN_ROOT}/README.md")"
+  cc_pin "explorer.md gives one command for the scratch directory, and says what a refused question does" \
+    "explorer.md scratch-directory rules" sd_explorer "$SD_TEXT"
+  cc_pin "README.md says what a deny rule and a refused question each do to a session" \
+    "README.md permission text" sd_readme "$SD_README_TEXT"
+  cc_pin "docs/project-environment.md, the commands and the skills name no bare mktemp -d" \
+    "bare mktemp -d" sd_bare "$(cat "$SCRATCH_ENV" "${PLUGIN_ROOT}"/commands/*.md; find "${PLUGIN_ROOT}/skills" -name '*.md' -exec cat {} +)"
+
+  for needle in "${SD_NEEDLES[@]}"; do
+    ki_break_it "explorer.md scratch pin fails without: ${needle}" "$SD_TEXT" "$(ki_cut "$SD_TEXT" "$needle")" sd_explorer
+  done
+  for needle in "${SD_README[@]}"; do
+    ki_break_it "README.md permission pin fails without: ${needle}" "$SD_README_TEXT" "$(ki_cut "$SD_README_TEXT" "$needle")" sd_readme
+  done
+  ki_break_it "a second, bare mktemp -d in explorer.md is refused" "$SD_TEXT" \
+    "${SD_TEXT}
+Put probe files in a \`mktemp -d\` directory." sd_explorer
+  ki_break_it "a bare mktemp -d in README.md is refused" "$SD_README_TEXT" \
+    "${SD_README_TEXT}
+The explorer's \`mktemp -d\` scratch directory" sd_readme
+  ki_break_it "the old claim about a refused question in explorer.md is refused" "$SD_TEXT" \
+    "${SD_TEXT}
+an unattended session cannot answer an ask" sd_explorer
+  ki_break_it "the old claim about a refused question in README.md is refused" "$SD_README_TEXT" \
+    "${SD_README_TEXT}
+runs the session without the harness" sd_readme
+else
+  nope "agents/explorer.md or docs/project-environment.md is missing"
 fi
 
 printf '\nDocs and metadata\n'

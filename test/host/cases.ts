@@ -3,10 +3,10 @@
 // agents' own shell blocks from the text OpenCode sent to the model, not from
 // this checkout: so it runs what a person's OpenCode would run.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { SEEN, type AppServer } from "./app-server";
-import { agentMark, type Action, type AgentPlay, type Play, type Playing, type Question } from "./model-server";
+import { agentMark, type Action, type AgentPlay, type Play, type Playing, type Question, type Script } from "./model-server";
 import type { Host } from "./setup";
 
 export const REPO = resolve(import.meta.dir, "../..");
@@ -32,10 +32,15 @@ export function run(program: string, args: string[], cwd: string, env: Record<st
   return stdout;
 }
 
+/** The folder for probe files that git ignores in every project here. */
+const PROBES = "tests/probes";
+
 /** A person's project: a git repository, with what `install` puts there committed. */
-export function makeProject(project: string, env: Record<string, string>, install: () => void): void {
-  mkdirSync(project, { recursive: true });
+export function makeProject(project: string, env: Record<string, string>, install: () => void, settings?: object): void {
+  mkdirSync(join(project, PROBES), { recursive: true });
   writeFileSync(join(project, "readme.txt"), "a project\n");
+  writeFileSync(join(project, ".gitignore"), `${PROBES}/\n`);
+  if (settings) writeFileSync(join(project, "opencode.json"), JSON.stringify(settings, null, 2));
   install();
   const git = (...args: string[]) => run("git", args, project, env);
   git("init", "-q");
@@ -221,25 +226,94 @@ export function reportCommand(system: string, path: string, report: string): str
 
 const reportOf = (project: string) => join(project, "reports/explorer.json");
 
+/** The folder of OpenCode's own in the temporary folder that all projects of a server share. */
+const sharedTmp = (project: string) => join(dirname(project), "t/opencode");
+/** The scratch folders in `folder`. */
+export const scratchIn = (folder: string) => (existsSync(folder) ? readdirSync(folder).filter((name) => name.startsWith("explore.")) : []);
+
+/** Runs a command that makes one scratch folder in `place`, and gives the folder as the command printed it. */
+export function* scratchFolder(command: string, place: string): Generator<Action, string, string> {
+  const before = scratchIn(place);
+  const printed = yield { do: "shell", command };
+  const made = scratchIn(place).filter((name) => !before.includes(name));
+  if (made.length !== 1) throw new Error(`the command made ${made.length} scratch folders in ${place}, not 1: ${printed}`);
+  // Not run again when its output was lost, as `shell` would: that would make a second folder.
+  const path = LOST.test(printed) ? join(place, made[0]) : (printed.split("\n").find((line) => line.endsWith(made[0])) ?? "").trim();
+  if (!path) throw new Error(`the command did not print the folder it made, ${made[0]}: ${printed}`);
+  return path;
+}
+
+/** An explorer's use of its scratch folder: it makes one as its text says, keeps the app's answer there, reads it and cleans up. */
+function* scratchWork(system: string, key: string, probe: string, project: string, app: AppServer): Script {
+  const scratch = yield* scratchFolder(blockWith(system, "explore.XXXXXX"), sharedTmp(project));
+  const file = quoted(join(scratch, "answer.txt"));
+  yield { do: "shell", command: `curl -sS -i 'http://${app.address}${requestOf(key, probe)}' > ${file}` };
+  const kept = yield* shell(`cat ${file}`);
+  if (!kept.includes(SEEN)) throw new Error(`the scratch file does not hold the app's answer: ${kept}`);
+  yield { do: "shell", command: `rm -f -- ${file}` };
+  yield { do: "shell", command: `rmdir ${quoted(scratch)}` };
+  return kept;
+}
+
 /** The steps of one explorer: a skill, a call kept in a scratch file, the clean-up, and its report, which it then tries to write again. */
 const reporter = (key: string, name: Shell, project: string, app: AppServer): AgentPlay => ({
   *script(_, system) {
     const report = reportOf(project);
     yield* checkShell(name);
     yield* skill("oracles");
-    // Any folder outside the project will do here: how the agent's text says to make one is not this case's subject.
-    const scratch = join(project, "../t", `scratch-${key}`);
-    const file = quoted(join(scratch, "answer.txt"));
-    const kept = yield* shell(`mkdir -p ${quoted(scratch)} && curl -sS -i 'http://${app.address}${requestOf(key, "report")}' > ${file} && cat ${file}`);
-    if (!kept.includes(SEEN)) throw new Error(`the scratch file does not hold the app's answer: ${kept}`);
-    const removed = yield* shell(`rm -f -- ${file}; rmdir ${quoted(scratch)}; echo removed`);
-    if (existsSync(scratch)) throw new Error(`the scratch folder is still there: ${removed}`);
+    yield* scratchWork(system, key, "report", project, app);
     yield { do: "shell", command: `mkdir -p -- ${quoted(join(report, ".."))}` };
     yield { do: "shell", command: reportCommand(system, report, FIRST) };
     yield { do: "shell", command: reportCommand(system, report, SECOND) };
     return `report: ${report}\nstatus: completed`;
   },
 });
+
+// --- One explorer that meets a permission rule, or nobody ---
+
+/** What a session answers when it got to its end. */
+const ANSWER = "the session came to its end";
+/** The harness of these cases. It runs a probe file that the explorer wrote. */
+const HARNESS = "sh {probe_file}";
+const PROBED = "the probe ran";
+
+const isRunning = (pid: number) => {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
+
+/** Works in its scratch folder, runs `more`, and answers. */
+const worker = (key: string, project: string, app: AppServer, more?: (system: string) => Script): AgentPlay => ({
+  *script(_, system) {
+    yield* scratchWork(system, key, "scratch", project, app);
+    const found = more ? yield* more(system) : "";
+    return `${ANSWER}. ${found}`;
+  },
+});
+
+/** The caller of one explorer, which ends with what the explorer answered. */
+const starts = (key: string, app: AppServer, ...declared: string[]) =>
+  function* (): Script {
+    return yield { do: "agent", name: "explorer", prompt: [agentMark("explorer", key), `charter=${CHARTERS[0].charter}`, `environment context=\n${[context(app), ...declared].join("\n")}`].join("\n\n") };
+  };
+
+/** Writes a probe file into a folder of its own below the declared one, runs it with the harness, and cleans up. */
+function* probeWork(system: string, project: string): Script {
+  yield* shell(`git check-ignore -q ${quoted(PROBES)} && mkdir -p ${quoted(PROBES)} && echo ignored`);
+  const command = /`(mktemp -d '<PROBE_DIR>\/explore\.XXXXXX')`/.exec(system)?.[1];
+  if (!command) throw new Error("the agent's text names no command for a folder below PROBE_DIR");
+  const folder = yield* scratchFolder(command.replace("<PROBE_DIR>", PROBES), join(project, PROBES));
+  const probe = join(folder, "probe.sh");
+  yield { do: "shell", command: `set -o noclobber; printf 'echo "${PROBED}"\\n' > ${quoted(probe)}` };
+  const printed = yield* shell(HARNESS.replace("{probe_file}", quoted(probe)));
+  if (!printed.includes(PROBED)) throw new Error(`the harness did not run the probe: ${printed}`);
+  yield { do: "shell", command: `rm -f -- ${quoted(probe)}` };
+  yield { do: "shell", command: `rmdir ${quoted(folder)}` };
+  return printed;
+}
 
 // --- What must be true afterwards ---
 
@@ -248,6 +322,8 @@ export interface Left {
   host: Host;
   playing: Playing;
   permissions: string[];
+  /** The explorer's folders that are still in the temporary folder. */
+  scratch: string[];
   app: AppServer;
   project: string;
   git(...args: string[]): string;
@@ -282,8 +358,8 @@ export function dispatchProblems({ host, playing }: Pick<Left, "host" | "playing
 }
 
 /** True of every case. */
-function commandProblems(left: Left, { command, args, mayAsk }: Case): string[] {
-  const { playing, permissions } = left;
+function commandProblems(left: Left, { command, args }: Case): string[] {
+  const { playing, permissions, scratch } = left;
   const text = withoutFrontmatter(inRepo(`commands/${command}.md`)).replaceAll("$ARGUMENTS", () => args);
   return [
     ...playing.problems,
@@ -293,7 +369,8 @@ function commandProblems(left: Left, { command, args, mayAsk }: Case): string[] 
       const [line] = withoutFrontmatter(inRepo(`agents/${name}.md`)).split("\n");
       return system.includes(line) ? [] : [`${name} ran without the plugin's text for it`];
     }),
-    ...permissions.filter((permission) => !mayAsk?.test(permission)).map((permission) => `OpenCode asked for leave: ${permission}`),
+    ...permissions.map((permission) => `OpenCode asked for leave: ${permission}`),
+    ...differs("the scratch folders it left", [], scratch),
   ];
 }
 
@@ -315,8 +392,8 @@ export interface Case {
   key: string;
   command: string;
   args: string;
-  /** Permission prompts that are no fault of this case. */
-  mayAsk?: RegExp;
+  /** The project's own opencode.json. */
+  settings?(project: string): object;
   play(project: string, app: AppServer): Play;
   /** What is wrong with what the case left behind. */
   check(left: Left): string[];
@@ -351,14 +428,12 @@ function exploreCase(key: string, name: Shell, from = ""): Case {
   };
 }
 
-function reportCase(host: Host, key: string, name: Shell): Case {
+function reportCase(key: string, name: Shell): Case {
   return {
-    name: "the explorer loads a skill, calls the app, removes its scratch file and writes its report once",
+    name: "an explorer with a scratch file finishes with no question and writes its report once",
     key,
     command: "explore",
     args: key,
-    // The scratch folder is outside the project, and OpenCode 1 asks about it and the folder it is in.
-    mayAsk: host === "V1" ? new RegExp(`^external_directory [^,]*/t/(scratch-${key}/)?\\*(,[^,]*/t/(scratch-${key}/)?\\*)*$`) : undefined,
     play: (project, app) => ({
       key,
       agents: { explorer: reporter(key, name, project, app) },
@@ -380,6 +455,129 @@ function reportCase(host: Host, key: string, name: Shell): Case {
       ];
     },
   };
+}
+
+/** What the main conversation got from its one agent. */
+const answerOf = ({ playing }: Left) => playing.steps.at(-1)?.result ?? "";
+/** How OpenCode 1 and OpenCode 2 tell an agent that a permission rule, or a person, refused its call. */
+const REFUSED = /rule which prevents you from using this|"permission\.rejected"/;
+const refused = (left: Left) => [
+  ...(REFUSED.test(answerOf(left)) ? [] : [`the call was not refused: ${answerOf(left).slice(0, 500)}`]),
+  ...(answerOf(left).includes(OUTSIDE_TEXT) ? ["the refused file was read"] : []),
+];
+
+/** What is wrong with a case whose one explorer must come to its end and leave nothing. */
+const finished = (left: Left, key: string): string[] => [
+  ...dispatchProblems(left, ["explorer"]),
+  ...lacks("the agent's answer", answerOf(left), ANSWER),
+  ...differs("the files it left in the project", [], [...made(left), ...scratchIn(join(left.project, PROBES))]),
+  ...differs("what the app was asked", [`GET ${requestOf(key, "scratch")}`], [...new Set(asked(left, key))]),
+];
+
+function probeCase(key: string): Case {
+  return {
+    name: "a session with a declared probe folder inside the project finishes with no question",
+    key,
+    command: "explore",
+    args: key,
+    play: (project, app) => ({
+      key,
+      agents: { explorer: worker(key, project, app, (system) => probeWork(system, project)) },
+      main: starts(key, app, `PROBE_HARNESS: ${HARNESS}`, "PROBE_SERVICES: none", `PROBE_DIR: ${PROBES}`),
+    }),
+    check: (left) => [...finished(left, key), ...lacks("the agent's answer", answerOf(left), PROBED)],
+  };
+}
+
+/** A folder beside the project, which OpenCode asks about unless a rule settles it. */
+const outside = (project: string) => join(dirname(project), "outside");
+const OUTSIDE_TEXT = "text from outside the project";
+/** Reads a file in it. OpenCode 1 checks the paths in a shell command. OpenCode 2 does not, so there it is the read tool. */
+function readsOutside(host: Host, project: string): Action {
+  const path = join(outside(project), "notes.txt");
+  mkdirSync(outside(project), { recursive: true });
+  writeFileSync(path, `${OUTSIDE_TEXT}\n`);
+  return host === "V1" ? { do: "shell", command: `cat ${quoted(path)}` } : { do: "read", path };
+}
+
+/** Settings with one rule for that folder. */
+const outsideRule = (rule: "ask" | "deny") => (project: string) => ({
+  $schema: "https://opencode.ai/config.json",
+  permission: { external_directory: { [`${outside(project)}/*`]: rule } },
+});
+
+function denyCase(host: Host, key: string): Case {
+  return {
+    name: "a command refused by a deny rule leaves the session running and its findings are returned",
+    key,
+    command: "explore",
+    args: key,
+    settings: outsideRule("deny"),
+    play: (project, app) => ({
+      key,
+      agents: {
+        explorer: worker(key, project, app, function* () {
+          return yield readsOutside(host, project);
+        }),
+      },
+      main: starts(key, app),
+    }),
+    check: (left) => [...finished(left, key), ...refused(left)],
+  };
+}
+
+/** Worked by `opencode run`, where nobody can answer. */
+export function runCases(host: Host): Case[] {
+  const [alone, unanswered] = ["hk-alone", "hk-unanswered"];
+  let pid = 0;
+  return [
+    {
+      name: "the same session, with a process of its own, finishes under opencode run and leaves nothing",
+      key: alone,
+      command: "explore",
+      args: alone,
+      play: (project, app) => ({
+        key: alone,
+        agents: {
+          explorer: worker(alone, project, app, function* () {
+            // One of the ways the agent's text gives to bound a process.
+            pid = Number(yield { do: "shell", command: "perl -e 'alarm shift; exec @ARGV' 50 sleep 40 > /dev/null 2>&1 & echo $!" });
+            if (!isRunning(pid)) throw new Error("the background process did not start");
+            yield { do: "shell", command: `kill ${pid}` };
+            return "";
+          }),
+        },
+        main: starts(alone, app),
+      }),
+      check: (left) => [...finished(left, alone), ...(isRunning(pid) ? ["the session's background process still runs"] : [])],
+    },
+    {
+      name: `a question refused under opencode run ends ${host === "V1" ? "the whole session, and its findings are lost" : "only that call, and the findings are returned"}`,
+      key: unanswered,
+      command: "explore",
+      args: unanswered,
+      // OpenCode 1 asks without a rule.
+      settings: host === "V2" ? outsideRule("ask") : undefined,
+      play: (project, app) => ({
+        key: unanswered,
+        agents: {
+          explorer: worker(unanswered, project, app, function* () {
+            return yield readsOutside(host, project);
+          }),
+        },
+        main: starts(unanswered, app),
+      }),
+      check: (left) => {
+        if (host === "V2") return [...finished(left, unanswered), ...refused(left)];
+        const answer = answerOf(left);
+        return [
+          ...lacks("what the command got", answer, "The user rejected permission"),
+          ...(answer.includes(ANSWER) ? ["the session's findings came back after all"] : []),
+          ...differs("whether the explorer came to its end", [false], left.playing.agents.map(({ finished }) => finished)),
+        ];
+      },
+    },
+  ];
 }
 
 /** Only OpenCode 2 has a wait: there an agent works in the background, and this one answers only once the model was asked again. */
@@ -431,10 +629,18 @@ const textCase = (command: string): Case => {
 export function casesOf(host: Host, shell: Shell, install: Install): Case[] {
   // Its project has no install, so all it uses comes from the global one.
   if (install === "global") return [exploreCase("hk-global", shell, " from a global install")];
-  const both = [exploreCase("hk-whole", shell), reportCase(host, "hk-report", shell)];
+  const both = [exploreCase("hk-whole", shell), reportCase("hk-report", shell)];
   if (shell === "zsh") return both;
+  both.push(probeCase("hk-probe"), denyCase(host, "hk-deny"));
   return [...both, ...(host === "V2" ? [waitCase("hk-wait")] : []), ...LISTED.command.filter((name) => name !== "explore").map(textCase)];
 }
+
+/**
+ * `opencode run` with a command. It asks nobody: it answers permission questions with no. V2 cannot name a command, so it
+ * is sent the command's text; without --standalone it would hand the work to a service that stays.
+ */
+export const runArgs = (host: Host, { command, args }: Pick<Case, "command" | "args">) =>
+  host === "V1" ? ["run", "--command", command, args] : ["run", "--standalone", withoutFrontmatter(inRepo(`commands/${command}.md`)).replaceAll("$ARGUMENTS", () => args)];
 
 /** Everything wrong with a case; nothing when it passed. */
 export const problemsOf = (tested: Case, left: Left): string[] => [...commandProblems(left, tested), ...tested.check(left)];

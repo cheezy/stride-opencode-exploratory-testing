@@ -61,6 +61,9 @@
 # fixture's two worked change-context examples checked against that contract.
 # The old edge-case wording is refused in the skill, README.md, AGENTS.md, the
 # fixture and /nightmare-headline as well, each rule with a break-it.
+# The explorer's one command for its scratch directory, with no bare `mktemp -d`
+# left in any rule file, and what a deny rule and a refused question each do to a
+# session, each with a break-it.
 # An app-neutrality scan keeps one app's names,
 # helpers and task identifiers out of every rule file.
 #
@@ -468,7 +471,7 @@ if ((Test-Path -LiteralPath $Explorer -PathType Leaf) -and (Test-Path -LiteralPa
         'every file you write yourself goes through `bash`',
         'The one file meant to outlive the session is the report at `EXPLORATORY_REPORT_PATH`',
         'counts as one you created too',
-        'a single `mktemp -d` directory you make during setup',
+        'the single scratch directory you make during setup',
         'do not launch the background process at all',
         'a `blocked` result, the probe budget spent, the tool-call ceiling reached, a timeout',
         '**Never stop or delete what you did not create**',
@@ -480,7 +483,7 @@ if ((Test-Path -LiteralPath $Explorer -PathType Leaf) -and (Test-Path -LiteralPa
         '**Open a credential file only for a value the dispatch names, and never read one whole.**',
         '`.stride_auth.md`',
         'names all three of: the file, the exact key or variable you need, and why this charter needs it',
-        'a mode-600 file inside your `mktemp -d` directory',
+        'a mode-600 file inside your scratch directory',
         'The value never goes into the findings',
         'Only the caller-supplied test-account pointer can name a value',
         'credential files opened only for a named value')
@@ -2058,7 +2061,7 @@ $harnessNeedles = @(
     'write each probe file with one `bash` command, in the same form as the report write',
     'The one exception is a probe file under a declared `PROBE_DIR`',
     'apart from probe files under a declared `PROBE_DIR`',
-    'an unattended session cannot answer an ask',
+    'An `ask` is a question to the person, never to you',
     'a tool''s own auth or token file',
     'A line counts only when it starts with the name, and only on the same terms as the test-account pointer',
     'close each probe heredoc with a word made fresh for that write',
@@ -2856,6 +2859,67 @@ if ($neutralFiles.Count -gt 0) {
     else { Fail "app-neutrality scan is miscalibrated: planted=$plant (want 1), stride-integration=$allowed (want 0)" }
 } else {
     Fail 'app-neutrality scan found no rule files'
+}
+
+Write-Host ''
+Write-Host 'The explorer makes its scratch directory where OpenCode asks nothing'
+$scratchEnv = Join-Path $PluginRoot 'docs/project-environment.md'
+
+# Get-SdBare: each `mktemp -d` that is neither of the two commands the explorer
+# is told to use.
+function Get-SdBare([string]$t) {
+    $out = ''
+    foreach ($m in [regex]::Matches($t, 'mktemp -d(?! "\$T/explore\.XXXXXX"| ''<PROBE_DIR>/explore\.XXXXXX'')[^\r\n]{0,40}')) { $out += " [$($m.Value)]" }
+    return $out
+}
+$SdNeedles = @(
+    'Put every scratch file in the single scratch directory you make during setup with the command below',
+    'Make the scratch directory with this command and no other.',
+    'T="${TMPDIR:-${TMP:-${TEMP:-/tmp}}}"; T="${T%/}/opencode"',
+    '[ -L "$T" ] || mkdir -p -m 700 -- "$T"',
+    '[ -d "$T" ] && [ ! -L "$T" ] && [ -O "$T" ] && chmod -- go-w "$T" && mktemp -d "$T/explore.XXXXXX"',
+    'do not make a scratch directory anywhere else',
+    'never put it on your list and never remove it, only the `explore.` directory inside it',
+    'mktemp -d ''<PROBE_DIR>/explore.XXXXXX''',
+    'One that a `deny` rule refuses comes back to you as an error',
+    'OpenCode 1 ends your session at that call and your findings are lost')
+$SdReadme = @(
+    '**What a permission rule does to a session.**',
+    '**`deny`** refuses that one call.',
+    'answer is no, OpenCode 1 ends the whole session at that call and its findings are',
+    'write `deny` and not `ask`')
+$sdExplorerCheck = {
+    param([string]$t)
+    $stale = if ($t.Contains('cannot answer an ask')) { ' [stale: cannot answer an ask]' } else { '' }
+    return (Get-KiMissing $t $SdNeedles) + (Get-SdBare $t) + $stale
+}
+$sdReadmeCheck = {
+    param([string]$t)
+    $stale = if ($t.Contains('runs the session without the harness')) { ' [stale: runs the session without the harness]' } else { '' }
+    return (Get-KiMissing $t $SdReadme) + (Get-SdBare $t) + $stale
+}
+
+if ((Test-Path -LiteralPath $Explorer -PathType Leaf) -and (Test-Path -LiteralPath $scratchEnv -PathType Leaf)) {
+    $sdText = Get-Content -Raw -Encoding UTF8 -LiteralPath $Explorer
+    $sdReadmeText = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $PluginRoot 'README.md')
+    $sdRules = @(Get-Item -LiteralPath $scratchEnv) + @(Get-ChildItem (Join-Path $PluginRoot 'commands') -Filter '*.md') + @(Get-ChildItem (Join-Path $PluginRoot 'skills') -Filter '*.md' -Recurse)
+    $sdRulesText = ($sdRules | ForEach-Object { Get-Content -Raw -Encoding UTF8 -LiteralPath $_.FullName }) -join "`n"
+    Test-CcPin 'explorer.md gives one command for the scratch directory, and says what a refused question does' 'explorer.md scratch-directory rules' $sdExplorerCheck $sdText
+    Test-CcPin 'README.md says what a deny rule and a refused question each do to a session' 'README.md permission text' $sdReadmeCheck $sdReadmeText
+    Test-CcPin 'docs/project-environment.md, the commands and the skills name no bare mktemp -d' 'bare mktemp -d' { param([string]$t) Get-SdBare $t } $sdRulesText
+
+    foreach ($needle in $SdNeedles) {
+        Test-KiBreakIt "explorer.md scratch pin fails without: $needle" $sdText $sdText.Replace($needle, '') $sdExplorerCheck
+    }
+    foreach ($needle in $SdReadme) {
+        Test-KiBreakIt "README.md permission pin fails without: $needle" $sdReadmeText $sdReadmeText.Replace($needle, '') $sdReadmeCheck
+    }
+    Test-KiBreakIt 'a second, bare mktemp -d in explorer.md is refused' $sdText "$sdText`nPut probe files in a ``mktemp -d`` directory." $sdExplorerCheck
+    Test-KiBreakIt 'a bare mktemp -d in README.md is refused' $sdReadmeText "$sdReadmeText`nThe explorer's ``mktemp -d`` scratch directory" $sdReadmeCheck
+    Test-KiBreakIt 'the old claim about a refused question in explorer.md is refused' $sdText "$sdText`nan unattended session cannot answer an ask" $sdExplorerCheck
+    Test-KiBreakIt 'the old claim about a refused question in README.md is refused' $sdReadmeText "$sdReadmeText`nruns the session without the harness" $sdReadmeCheck
+} else {
+    Fail 'agents/explorer.md or docs/project-environment.md is missing'
 }
 
 Write-Host ''

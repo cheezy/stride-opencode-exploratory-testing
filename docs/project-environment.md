@@ -175,7 +175,8 @@ replaced by `{probe_file}` — for example `pytest {probe_file}`,
 variable your suite needs to select its test configuration. Keep `probe_dir` only when
 your runner refuses a file outside its test tree, and make sure git ignores that
 directory; when the runner accepts a file from anywhere, leave `probe_dir` out and probe
-files stay in the explorer's own `mktemp -d` directory.
+files stay in the explorer's own scratch directory, in the `opencode` folder of the
+system's temporary folder.
 
 ## What the explorer does with it
 
@@ -187,7 +188,8 @@ boundary* bullet "Run a probe harness only as declared", and *What you can obser
 In short:
 
 - It runs only the declared command.
-- It writes probe files only in its scratch directory and removes them at cleanup. It
+- It writes probe files only in its scratch directory, or in a new folder of its own under
+  `probe_dir` when you declare one, and removes them at cleanup. It
   writes them through `bash`, because its `edit` and `write` tools are off, and closes each
   one with a fresh heredoc word that no line of the probe matches.
 - Its harness connections obey `ALLOWED_HOSTS`: it checks `PROBE_SERVICES` and the

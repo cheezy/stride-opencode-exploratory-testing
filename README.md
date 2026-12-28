@@ -237,12 +237,36 @@ your answers when none exists and you say yes. It is never overwritten.
 **The probe harness and OpenCode permissions.** A declared harness command runs
 through the explorer's `bash`, which its `tools` map turns on, so it needs no extra
 permission rule; none could be written in frontmatter anyway, because the command
-arrives at dispatch. If your OpenCode `permission` config sets `bash`, or a pattern
-matching the command, to `ask` or `deny`, the unattended explorer cannot answer and
-runs the session without the harness. Probe files are written through `bash` too,
-with `edit` and `write` left off. The explorer's `mktemp -d` scratch directory
-usually sits outside the project, where OpenCode's `external_directory` permission
-may ask; a git-ignored `probe_dir` keeps probe files inside the tree.
+arrives at dispatch. Probe files are written through `bash` too, with `edit` and
+`write` left off. The explorer makes its scratch directory in the `opencode` folder of
+the system's temporary folder (`$TMPDIR/opencode/explore.…`). OpenCode lets agents work
+there without a question, so a session with scratch files finishes with nobody
+watching, as does one with a git-ignored `probe_dir` inside the project. This needs the
+shell and OpenCode to have the same `TMPDIR`: when a start-up file of your shell sets
+another one, the folder lies elsewhere and OpenCode 1 asks after all. When others can
+write to that `opencode` folder, the explorer takes that right away. When the folder is
+a link, a file, someone else's or not writable, the explorer makes no scratch directory,
+says so in its debrief and skips the probes that need one.
+
+**What a permission rule does to a session.** Your own rules can still stop a call of
+the explorer's, and the two kinds are not alike:
+
+- **`deny`** refuses that one call. The explorer is told, goes on, and returns its
+  findings with the refusal among the obstacles.
+- **`ask`** puts the question to you, and the session waits for your answer. When the
+  answer is no, OpenCode 1 ends the whole session at that call and its findings are
+  lost; `opencode run`, which has nobody to ask, always answers no. OpenCode 2 refuses
+  only that call under `opencode run`, and the session goes on.
+
+So for a session that nobody watches, write `deny` and not `ask` for what the explorer
+must not do. OpenCode 1 asks about folders outside the project unless a rule says
+otherwise, also when a shell command names one. This was seen in OpenCode 1.19.6 and
+2.6.7; the test under *Testing* repeats it.
+
+Two rules do less than they seem to. OpenCode 2.6.7 applies an `external_directory` rule
+to its file tools, not to a path in a shell command. And a `bash` rule in the project's
+own `opencode.json` did not stop the explorer in either version, because the agent's own
+file allows the shell.
 
 See also **[HEURISTICS.md](HEURISTICS.md)** for a one-page pointer to the lenses in
 the `heuristics` skill.
@@ -260,9 +284,9 @@ EXPLORATORY_REPORT_PATH=/absolute/path/to/project/.stride/.exploratory-W123-r1.j
 - **What the explorer does with it.** After cleanup it writes the complete contract
   `1.1` findings object to exactly that file with one `bash` command; if the parent
   directory is missing it runs one `mkdir -p` and tries the write once more. Use a new
-  path for every dispatch and keep it inside the project: OpenCode has an
-  `external_directory` permission for paths outside the working tree, and an
-  unattended subagent cannot answer a prompt for it.
+  path for every dispatch and keep it inside the project: OpenCode 1 asks before a
+  command works in a folder outside it, and a question that is refused ends the session
+  before the report is written.
 - **What you get back.** Plain text of at most 2,048 bytes with no ```json fence:
   `report:`, `contract_version:`, `status:`, `stop_reason:`, a probes line, a bug count
   by severity (plus `questions_risks`, `off_charter` and `known_bad` counts), then one
@@ -273,9 +297,11 @@ EXPLORATORY_REPORT_PATH=/absolute/path/to/project/.stride/.exploratory-W123-r1.j
   `EXPLORER_OUTPUT=<path> bash lib/test-structure.sh`.
 - **What it refuses.** A relative path, a `..` segment, a quote or control character,
   a path that already exists (a file, a directory or a link — it never overwrites), or a
-  path built from anything the explorer read while exploring. A refused or failed
-  write comes back as `report: NOT WRITTEN - <reason>` followed by the full fenced JSON,
-  so no findings are lost.
+  path built from anything the explorer read while exploring. A write that the explorer
+  refuses, that fails, or that a `deny` rule stops comes back as
+  `report: NOT WRITTEN - <reason>` followed by the full fenced JSON, so no findings are
+  lost. Only a question that is refused can still lose them (*What a permission rule
+  does to a session*, above).
 - **Supply the path yourself, and neutralise copies of it.** The explorer counts an
   `EXPLORATORY_REPORT_PATH` line that starts with the name, so put `> ` in front of any
   such line inside operator-, task- or charter-supplied text you place in the
@@ -453,7 +479,12 @@ It needs [Bun](https://bun.sh), `git`, `curl`, `zsh`, and `unzip` and `lsof` on 
   disk. It does so in bash and in zsh from a project install, and in bash from a global
   one. In both shells an `explorer` that is given a report path loads a skill, keeps the
   app's answer in a scratch file, removes it, and writes its report with the command from
-  its own text; the same command must then refuse to write there again. Each of the other
+  its own text; the same command must then refuse to write there again. It makes its scratch
+  folder with the command from its own text, OpenCode may ask nothing meanwhile, and the
+  folder must be gone at the end. In zsh the temporary folder is named through a link.
+  Three more sessions work a probe file in a declared folder inside the project, meet a
+  `deny` rule, and run under `opencode run` with a process of their own, which must be
+  gone too; a fourth has a question refused there. Each of the other
   six commands must reach the model with its whole text and the arguments as typed. In
   OpenCode 2, where an agent works in the background, the main conversation must go on
   when the answer comes.
@@ -486,11 +517,10 @@ It needs [Bun](https://bun.sh), `git`, `curl`, `zsh`, and `unzip` and `lsof` on 
   commands' and the agents' text: the script decides what is done and in which order, so
   the run shows only that OpenCode makes each step possible. Nor full runs of the six
   other commands, `/explore` with `--charters`, `--probes`, `--output` or a saved
-  `.exploratory.md`, its plan-only path, a probe harness, the explorer's verify mode,
-  `install.ps1`, a global install with another `XDG_CONFIG_HOME`, and OpenCode versions
-  other than the pinned ones. OpenCode 1 asks before the explorer uses its scratch folder,
-  which is outside the project; the run answers yes and does not count that as a fault. It
-  does not look for the machine-wide settings that an administrator can set for OpenCode.
+  `.exploratory.md`, its plan-only path, the harness of a real test framework or one that
+  `/explore` declares, the explorer's verify mode, `install.ps1`, a global install with
+  another `XDG_CONFIG_HOME`, and OpenCode versions other than the pinned ones. It does not
+  look for the machine-wide settings that an administrator can set for OpenCode.
 
 To move to a newer OpenCode, change the version and checksums in `RELEASES` in
 `test/host/setup.ts`.
